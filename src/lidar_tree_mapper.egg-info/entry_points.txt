@@ -1,0 +1,2 @@
+[console_scripts]
+treemapper = treemapper.app:main
