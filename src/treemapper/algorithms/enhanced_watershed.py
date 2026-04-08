@@ -204,9 +204,9 @@ def run(prepared: PreparedTile, min_tree_height: float, config: EnhancedWatershe
     if config.max_crown_radius <= 0.0:
         raise ValueError("Enhanced watershed max crown radius must be greater than zero.")
 
-    base_chm = np.maximum(prepared.dsm.data - prepared.dem.data, 0.0)
-    if prepared.dsm.mask is not None:
-        base_chm = np.where(prepared.dsm.mask, base_chm, 0.0)
+    base_chm = np.maximum(prepared.chm.data.astype(np.float32, copy=False), 0.0)
+    if prepared.chm.mask is not None:
+        base_chm = np.where(prepared.chm.mask, base_chm, 0.0)
 
     sigma_px = max(config.sigma / prepared.chm.resolution, 0.5) if config.sigma > 0.0 else 0.0
     if sigma_px > 0.0:
@@ -233,6 +233,8 @@ def run(prepared: PreparedTile, min_tree_height: float, config: EnhancedWatershe
 
     point_rows, point_cols = prepared.chm.indices_from_xy(prepared.tile.x, prepared.tile.y, clip=True)
     point_labels = labels_2d[point_rows, point_cols].astype(np.int32, copy=False)
+    if prepared.class_aware_mode:
+        point_labels = np.where(prepared.canopy_candidate_mask, point_labels, 0).astype(np.int32, copy=False)
     filtered_points, filtered_grid, reject_counts = _smart_filter(
         point_labels=point_labels,
         labels_2d=labels_2d,

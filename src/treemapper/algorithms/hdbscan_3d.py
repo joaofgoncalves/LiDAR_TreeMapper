@@ -196,12 +196,15 @@ def run(prepared: PreparedTile, min_tree_height: float, config: HDBSCANConfig) -
     if config.min_samples < 1:
         raise ValueError("HDBSCAN minimum samples must be at least 1.")
 
-    vegetation_mask = prepared.normalized_heights >= min_tree_height
-    if prepared.tile.classification is not None:
-        excluded_classes = set(EXCLUDED_SURFACE_CLASSES) | {2, 8}
-        vegetation_mask &= ~np.isin(prepared.tile.classification, tuple(excluded_classes))
-    point_rows, point_cols = prepared.chm.indices_from_xy(prepared.tile.x, prepared.tile.y, clip=True)
-    vegetation_mask &= ~prepared.exclusion_mask[point_rows, point_cols]
+    if prepared.class_aware_mode:
+        vegetation_mask = prepared.canopy_candidate_mask & (prepared.normalized_heights >= min_tree_height)
+    else:
+        vegetation_mask = prepared.normalized_heights >= min_tree_height
+        if prepared.tile.classification is not None:
+            excluded_classes = set(EXCLUDED_SURFACE_CLASSES) | {2}
+            vegetation_mask &= ~np.isin(prepared.tile.classification, tuple(excluded_classes))
+        point_rows, point_cols = prepared.chm.indices_from_xy(prepared.tile.x, prepared.tile.y, clip=True)
+        vegetation_mask &= ~prepared.exclusion_mask[point_rows, point_cols]
 
     if not vegetation_mask.any():
         return SegmentationResult(
