@@ -8,6 +8,7 @@ import numpy as np
 
 
 OutputFormat = Literal["shapefile", "gpkg"]
+ClassificationFilterMode = Literal["legacy", "vegetation_priority", "vegetation_only"]
 
 
 @dataclass(slots=True)
@@ -109,6 +110,9 @@ class ProcessingSettings:
     min_tree_height: float = 3.0
     canopy_percentile_min: float = 0.65
     use_ground_classification: bool = True
+    classification_filter_mode: ClassificationFilterMode = "legacy"
+    use_pdal_refinement: bool = False
+    pdal_executable_path: str = ""
     output_format: OutputFormat = "gpkg"
     save_dem: bool = False
     save_dsm: bool = False
@@ -207,6 +211,7 @@ class PointCloudTile:
     classification: np.ndarray | None
     return_number: np.ndarray | None
     number_of_returns: np.ndarray | None
+    height_above_ground: np.ndarray | None
     crs: Any | None
     bounds: tuple[float, float, float, float]
 
@@ -274,3 +279,5 @@ class JobSummary:
     warnings: list[str] = field(default_factory=list)
     errors: list[dict[str, Any]] = field(default_factory=list)
     cancelled: bool = False
+    classification_audit: dict[str, Any] = field(default_factory=dict)
+    stage_events: list[StageEvent] = field(default_factory=list)
