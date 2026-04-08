@@ -143,18 +143,18 @@ def build_geodataframes(
     prepared: PreparedTile,
     result: SegmentationResult,
     min_tree_height: float,
-) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
+) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, dict[str, int]]:
     labels, polygons = ensure_spatial_outputs(result, prepared.chm, min_tree_height)
-    canopy_mask = prepared.normalized_heights > 0.0
-    point_x = prepared.tile.x[canopy_mask]
-    point_y = prepared.tile.y[canopy_mask]
-    point_h = prepared.normalized_heights[canopy_mask]
+    point_mask = prepared.analysis_point_mask
+    point_x = prepared.tile.x[point_mask]
+    point_y = prepared.tile.y[point_mask]
+    point_h = prepared.normalized_heights[point_mask]
     if result.point_labels is not None:
         if result.point_labels.shape[0] != prepared.tile.x.shape[0]:
             raise ValueError("Point-label output does not match the input point-cloud length.")
-        point_labels = result.point_labels[canopy_mask]
+        point_labels = result.point_labels[point_mask]
     else:
-        point_labels = labels[prepared.point_rows, prepared.point_cols]
+        point_labels = labels[prepared.analysis_rows, prepared.analysis_cols]
     seed_lookup = _seed_lookup(result.seeds)
     scale_lookup = {}
     if result.seeds.scales is not None and result.seeds.scales.size == result.seeds.label_ids.size:
@@ -165,6 +165,7 @@ def build_geodataframes(
 
     point_records: list[dict[str, object]] = []
     crown_records: list[dict[str, object]] = []
+    rejected_for_low_candidate_points = 0
 
     for label_id, polygon in polygons.items():
         label_mask = labels == label_id
@@ -176,6 +177,9 @@ def build_geodataframes(
         tree_point_y = seed_lookup[label_id]["y"]
         tree_height = float(seed_lookup[label_id]["height"])
         point_count = int(label_points.sum())
+        if prepared.class_aware_mode and point_count < 3:
+            rejected_for_low_candidate_points += 1
+            continue
         if point_count > 0:
             local_heights = point_h[label_points]
             local_x = point_x[label_points]
@@ -247,4 +251,4 @@ def build_geodataframes(
     if not crown_gdf.empty:
         crown_gdf.sort_values(["source", "tree_id"], inplace=True)
         crown_gdf.reset_index(drop=True, inplace=True)
-    return tree_gdf, crown_gdf
+    return tree_gdf, crown_gdf, {"rejected_for_low_candidate_points": rejected_for_low_candidate_points}
