@@ -42,10 +42,14 @@ def test_run_config_roundtrip_restores_full_gui_state() -> None:
     window.chm_resolution_spin.setValue(0.75)
     window.ground_resolution_spin.setValue(1.5)
     window.gaussian_sigma_spin.setValue(1.15)
+    window.classification_filter_combo.setCurrentText("Vegetation Priority")
+    window.use_pdal_refinement_check.setChecked(True)
+    window.pdal_executable_edit.setText(r"C:\Program Files\QGIS 3.40.15\bin\pdal.exe")
     window.save_dem_check.setChecked(True)
     window.save_dsm_check.setChecked(True)
     window.save_chm_check.setChecked(True)
     window.single_file_parallel_check.setChecked(True)
+    window.verbose_processing_log_check.setChecked(True)
     window.combine_batch_outputs_check.setChecked(True)
     window.use_ground_classes_check.setChecked(False)
     window.recursive_check.setChecked(True)
@@ -200,8 +204,12 @@ def test_reset_defaults_restores_startup_gui_state() -> None:
     window.output_edit.setText(str(temp_dir / "output_folder"))
     window.output_format_combo.setCurrentText("Shapefile")
     window.min_tree_height_spin.setValue(8.0)
+    window.classification_filter_combo.setCurrentText("Vegetation Only")
+    window.use_pdal_refinement_check.setChecked(True)
+    window.pdal_executable_edit.setText(r"C:\Program Files\QGIS 3.40.15\bin\pdal.exe")
     window.save_dem_check.setChecked(True)
     window.single_file_parallel_check.setChecked(True)
+    window.verbose_processing_log_check.setChecked(True)
     window.continue_folder_on_error_check.setChecked(True)
     window.parallel_check.setChecked(False)
     window.skip_completed_check.setChecked(True)
@@ -229,4 +237,36 @@ def test_reset_defaults_restores_startup_gui_state() -> None:
     assert window.summary_label.text() == "No run started yet."
     assert window.log_box.toPlainText() == ""
     assert not window._timing_timer.isActive()
+    window.close()
+
+
+def test_test_pdal_backend_updates_status_and_log() -> None:
+    _app()
+    window = MainWindow()
+    window.pdal_executable_edit.setText(r"C:\Program Files\QGIS 3.40.15\bin\pdal.exe")
+
+    with patch(
+        "treemapper.gui.main_window.validate_pdal_backend",
+        return_value={
+            "available": True,
+            "backend": "cli",
+            "source": "explicit_path",
+            "version": "pdal 2.9.0",
+            "executable_path": r"C:\Program Files\QGIS 3.40.15\bin\pdal.exe",
+        },
+    ), patch("treemapper.gui.main_window.QMessageBox.information") as info_box:
+        window._test_pdal_backend()
+
+    assert "PDAL ready" in window.pdal_status_label.text()
+    assert "pdal 2.9.0" in window.log_box.toPlainText()
+    assert info_box.called
+    window.close()
+
+
+def test_verbose_processing_log_checkbox_defaults_off() -> None:
+    _app()
+    window = MainWindow()
+
+    assert not window.verbose_processing_log_check.isChecked()
+    assert window._collect_settings().verbose_processing_log is False
     window.close()
