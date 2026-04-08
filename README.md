@@ -84,6 +84,74 @@ The environment created above installs the packages the app actually uses:
 - `numpy`, `scipy`, `scikit-image`, and `scikit-learn` for raster and clustering operations
 - `geopandas`, `shapely`, `pyproj`, `fiona`, `pyogrio`, and `rasterio` for vector and raster export
 
+### Optional PDAL Setup
+
+PDAL is optional. The base installation command:
+
+```powershell
+python -m pip install -e ".[dev]"
+```
+
+does **not** install PDAL. That is intentional. The app remains fully functional without PDAL and falls back to the built-in pure-Python preprocessing path whenever no valid PDAL backend is available.
+
+When `Use PDAL refinement when available` is enabled, the app looks for PDAL in this order:
+
+1. the explicit `PDAL executable` path set in the GUI
+2. the optional Python `pdal` module importable from the active `.venv`
+3. a `pdal.exe` found on the current system `PATH`
+
+#### Recommended Windows Workflow
+
+For most Windows users, the most reliable setup is an external `pdal.exe` selected explicitly in the GUI.
+
+Recommended steps:
+
+1. Install PDAL separately or locate an existing working `pdal.exe`.
+2. Confirm it runs in PowerShell:
+
+   ```powershell
+   "C:\path\to\pdal.exe" --version
+   ```
+
+3. Confirm it exposes the stages the app needs:
+
+   ```powershell
+   "C:\path\to\pdal.exe" --drivers
+   ```
+
+4. Verify that the output includes these required components:
+   - `filters.outlier`
+   - `filters.smrf`
+   - `filters.hag_nn`
+   - `readers.las`
+   - `writers.las`
+5. Open the app, set the `PDAL executable` field to the full `pdal.exe` path, and click `Test PDAL`.
+6. Enable `Use PDAL refinement when available` only after the test succeeds.
+
+This explicit-path workflow is recommended when:
+
+- the machine has multiple PDAL installations
+- PDAL comes from another GIS product or bundle
+- you want predictable backend selection instead of relying on `PATH`
+
+#### Optional Python PDAL Module
+
+The Python `pdal` binding is supported only as an optional advanced route. It is **not** the recommended default on Windows.
+
+If your environment already supports it, you can try:
+
+```powershell
+python -m pip install pdal
+```
+
+Important note:
+
+- this can fail on some machines because the Python package may require a compatible PDAL C++ SDK and build environment
+- a successful base app install does **not** imply that `python -m pip install pdal` will also succeed
+- if both an explicit GUI path and the Python module are available, the explicit GUI path wins
+
+In practice, an explicitly configured external `pdal.exe` is usually the safest option for general users on Windows.
+
 If `pip` tries to compile geospatial dependencies from source, the safest fix is usually to use an up-to-date `pip` inside a supported CPython `3.11+` environment and reinstall.
 
 ## Features
@@ -99,6 +167,7 @@ If `pip` tries to compile geospatial dependencies from source, the safest fix is
   - 3D HDBSCAN
 - PySide6 desktop GUI with collapsible per-algorithm parameter panels
 - Optional DEM, DSM, and CHM GeoTIFF export from shared preprocessing
+- Optional PDAL-assisted preprocessing with explicit `pdal.exe` selection and validation
 - Parallel execution across files in folder mode
 - Optional parallel execution across enabled algorithms in single-file mode
 - Run-configuration save/load via versioned JSON
@@ -131,7 +200,7 @@ This section documents the main controls that appear in the `Input And Output`, 
 | `Input file` / `Input folder` | Path to the LAS/LAZ file to process, or to the folder whose LAS/LAZ contents will be scanned. In folder mode, recursion depends on `Scan subfolders in batch mode`. |
 | `Output folder` | Directory where vectors, GeoTIFFs, summary JSON files, and optional error logs or combined batch outputs are written. |
 | `Load Config` | Opens a saved run-configuration JSON file and restores the GUI state from it. |
-| `Save Config` | Writes the current GUI state to a versioned JSON file. This includes global settings and every algorithm toggle and parameter. |
+| `Save Config` | Writes the current GUI state to a versioned JSON file. This includes global settings and every algorithm toggle and parameter, including classification cleanup mode, PDAL refinement, the explicit `pdal.exe` path, use of LAS class `2` ground points, single-file algorithm parallelism, verbose stage logging, continue-on-error, skip-existing, and batch-combine behavior. |
 | `Reset Defaults` | Resets the GUI to its startup state, equivalent to reopening the app. |
 
 ### Processing Card
@@ -145,15 +214,21 @@ These settings affect shared preprocessing, output format, and raster generation
 | `CHM resolution (m)` | Cell size used to rasterize the canopy-height model. This affects all CHM-based workflows and the resolution of any saved CHM GeoTIFF. |
 | `Ground surface resolution (m)` | Cell size used to estimate the ground surface that normalizes point heights. It also affects the exported DEM resolution. |
 | `Gaussian smoothing sigma` | Shared CHM smoothing control applied during preprocessing. This is an app-level preprocessing choice, not a canonical parameter of every algorithm. |
+| `Classification cleanup mode` | Chooses how strongly preprocessing trusts LAS classes for canopy support. `Legacy` preserves the older permissive behavior. `Vegetation Priority` uses classes `3, 4, 5` when they are sufficiently present and otherwise falls back to the legacy class mask. `Vegetation Only` trusts only classes `3, 4, 5` and can intentionally return zero detections on tiles without reliable vegetation classes. |
 | `Preprocessing rasters` -> `Save DEM GeoTIFF` | Saves the interpolated digital elevation model once per input tile as `tile__dem.tif`. |
 | `Preprocessing rasters` -> `Save DSM GeoTIFF` | Saves the digital surface model once per input tile as `tile__dsm.tif`. |
 | `Preprocessing rasters` -> `Save CHM GeoTIFF` | Saves the canopy-height model actually used by the app once per input tile as `tile__chm.tif`. |
-| `Use LAS ground classifications when available` | Uses ASPRS ground-classified points when present; otherwise the app falls back to an internal ground-surface estimator. |
+| `Use PDAL refinement when available` | Optionally runs a hybrid PDAL cleanup pipeline before normal preprocessing. The current path uses outlier filtering, SMRF ground labeling, and `HeightAboveGround` support when a valid PDAL backend is available. If PDAL is missing, invalid, or fails, the app logs the reason and falls back to the pure-Python workflow. Backend resolution order is: explicit GUI `PDAL executable`, then Python `pdal` module, then `pdal.exe` on `PATH`. |
+| `PDAL executable` | Optional full path to the preferred `pdal.exe`. This is the recommended Windows setup because it avoids ambiguity when multiple PDAL installs exist and does not depend on the Python `pdal` module. When set, this path is tried first. |
+| `Test PDAL` | Validates the selected or auto-discovered PDAL backend by checking the version, required filters and readers/writers (`filters.outlier`, `filters.smrf`, `filters.hag_nn`, `readers.las`, `writers.las`), and a small smoke-test pipeline. Use this before enabling PDAL refinement on a new machine. |
+| `Use LAS class 2 ground classifications when available` | Uses ASPRS class `2` ground points when present; otherwise the app falls back to an internal ground-surface estimator. |
 | `Scan subfolders in batch mode` | In folder mode, recursively scans nested directories for `.las` and `.laz` files. |
 
 Important note:
 
 - DEM, DSM, and CHM are shared preprocessing products. They are not recomputed separately per algorithm.
+- The run-config JSON persists the current `Classification cleanup mode`, `Use PDAL refinement when available`, `PDAL executable`, and `Use LAS class 2 ground classifications when available` settings and restores them on load.
+- Saved `PDAL executable` paths are machine-specific. If a run-config JSON is moved to another computer, that path may need to be updated and revalidated with `Test PDAL`.
 
 ### Execution Card
 
@@ -162,11 +237,16 @@ These settings control parallelism, run reuse, folder-batch resilience, and post
 | GUI setting | Meaning |
 | --- | --- |
 | `Run algorithms in parallel for single-file mode` | In single-file mode, enabled algorithms may run concurrently when more than one workflow is active and `Worker count` is greater than `1`. Shared preprocessing is still done only once for the tile. |
+| `Verbose processing log (stage-by-stage messages)` | Adds timestamped stage messages to the left-side log for file loading, PDAL refinement, DEM/DSM/CHM preprocessing, raster export, algorithm execution, and batch combination. In folder-parallel mode, per-file stage traces are replayed after each file completes rather than streamed live from child processes. |
 | `Combine all processed folder outputs into merged tree and crown layers by algorithm` | In folder mode, concatenates all processed tile outputs by algorithm after the batch finishes. Points and crowns are merged separately. This is a merge of outputs, not a spatial deduplication of overlapping tiles. |
 | `Continue folder batch after file or algorithm errors and write an error log` | In folder mode, algorithm- or file-level failures are logged and the batch continues with the remaining work. The log is written to `treemapper_batch_errors_YYYYMMDD_HHMMSS.log` in the output folder. |
 | `Enable parallel processing for folder mode` | In folder mode, files are processed concurrently when `Worker count` is greater than `1`. |
 | `Skip completed file and algorithm outputs when they already match` | Reuses prior outputs only when the app can verify that the input file metadata, app version, relevant settings, and expected outputs still match. Reuse is evaluated per algorithm and per saved raster. |
 | `Worker count` | Shared worker-count control used by whichever parallel mode is active: folder-level parallelism or single-file algorithm parallelism. |
+
+Important note:
+
+- The run-config JSON also persists the current execution controls, including verbose processing log mode, parallel toggles, worker count, continue-on-error, skip-existing reuse, and batch-output combination.
 
 ## Output
 
@@ -492,7 +572,9 @@ The app fixes `cluster_selection_method="eom"` internally and does not expose th
 
 ## Notes
 
-- LAS/LAZ height normalization uses classified ground points when available and otherwise falls back to a minimum-surface estimator.
+- LAS/LAZ height normalization uses class `2` ground points when available and otherwise falls back to a minimum-surface estimator.
 - The recommended target data are aerial point clouds around 10 to 30 points/m^2.
-- The app masks several non-canopy surface classes during preprocessing and clustering. When classification is present, excluded surface classes include `6, 7, 9, 10, 11, 12, 17, 18`, and the `3D HDBSCAN` workflow additionally excludes classes `2` and `8`.
+- The app now supports an opt-in class-aware cleanup path. When enabled, canopy support can prioritize vegetation classes `3, 4, 5`, and hard non-canopy exclusions include `6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18`.
+- The `Legacy` cleanup mode preserves the older permissive preprocessing path. The class-aware modes additionally constrain CHM interpolation to canopy-support regions so canopy heights do not spill across roads, water, or other unsupported surfaces as easily.
+- The optional PDAL refinement path is hybrid rather than mandatory. It improves outlier removal and ground labeling when available, but the app remains fully functional without PDAL installed.
 - If exact reproduction of any published algorithm is required for a scientific benchmark, inspect the implementation notes above before using this app as a surrogate for the original method or the original software package.
