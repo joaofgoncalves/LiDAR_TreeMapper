@@ -39,6 +39,7 @@ from ..models import (
     WaveletConfig,
 )
 from ..pipeline import ALGORITHM_LABELS
+from ..preprocessing import validate_pdal_backend
 from .styles import app_stylesheet
 from .widgets import CardFrame, CollapsibleSection
 from .workers import COMBINE_PROGRESS_LABEL, ProcessingWorker
@@ -248,12 +249,34 @@ class MainWindow(QMainWindow):
         self.chm_resolution_spin = self._double_spin(0.1, 5.0, 0.5, 0.1)
         self.ground_resolution_spin = self._double_spin(0.25, 10.0, 2.0, 0.25)
         self.gaussian_sigma_spin = self._double_spin(0.0, 5.0, 0.85, 0.05)
+        self.classification_filter_combo = QComboBox()
+        self.classification_filter_combo.addItem("Legacy", "legacy")
+        self.classification_filter_combo.addItem("Vegetation Priority", "vegetation_priority")
+        self.classification_filter_combo.addItem("Vegetation Only", "vegetation_only")
+        self.use_pdal_refinement_check = QCheckBox("Use PDAL refinement when available")
+        self.use_pdal_refinement_check.setChecked(False)
+        self.pdal_executable_edit = QLineEdit()
+        self.pdal_executable_edit.setPlaceholderText("Optional full path to pdal.exe")
+        self.pdal_browse_button = QPushButton("Browse")
+        self.pdal_browse_button.setObjectName("GhostButton")
+        self.pdal_test_button = QPushButton("Test PDAL")
+        self.pdal_test_button.setObjectName("GhostButton")
+        pdal_row = QWidget()
+        pdal_layout = QHBoxLayout(pdal_row)
+        pdal_layout.setContentsMargins(0, 0, 0, 0)
+        pdal_layout.setSpacing(10)
+        pdal_layout.addWidget(self.pdal_executable_edit, stretch=1)
+        pdal_layout.addWidget(self.pdal_browse_button)
+        pdal_layout.addWidget(self.pdal_test_button)
+        self.pdal_status_label = self._hint_label(
+            "PDAL backend: auto-discover the Python module first, then pdal.exe on PATH."
+        )
         self.save_dem_check = QCheckBox("Save DEM GeoTIFF")
         self.save_dsm_check = QCheckBox("Save DSM GeoTIFF")
         self.save_chm_check = QCheckBox("Save CHM GeoTIFF")
         self.single_file_parallel_check = QCheckBox("Run algorithms in parallel for single-file mode")
         self.single_file_parallel_check.setChecked(False)
-        self.use_ground_classes_check = QCheckBox("Use LAS ground classifications when available")
+        self.use_ground_classes_check = QCheckBox("Use LAS class 2 ground classifications when available")
         self.use_ground_classes_check.setChecked(True)
         self.recursive_check = QCheckBox("Scan subfolders in batch mode")
 
@@ -262,6 +285,7 @@ class MainWindow(QMainWindow):
         form.addRow("CHM resolution (m)", self.chm_resolution_spin)
         form.addRow("Ground surface resolution (m)", self.ground_resolution_spin)
         form.addRow("Gaussian smoothing sigma", self.gaussian_sigma_spin)
+        form.addRow("Classification cleanup mode", self.classification_filter_combo)
         raster_row = QWidget()
         raster_layout = QHBoxLayout(raster_row)
         raster_layout.setContentsMargins(0, 0, 0, 0)
@@ -271,11 +295,14 @@ class MainWindow(QMainWindow):
         raster_layout.addWidget(self.save_chm_check)
         raster_layout.addStretch(1)
         form.addRow("Preprocessing rasters", raster_row)
+        form.addRow("", self.use_pdal_refinement_check)
+        form.addRow("PDAL executable", pdal_row)
+        form.addRow("", self.pdal_status_label)
         form.addRow("", self.use_ground_classes_check)
         form.addRow("", self.recursive_check)
         card.body_layout.addWidget(
             self._hint_label(
-                "DEM, DSM, and CHM are shared preprocessing products and are written once per input tile as GeoTIFF when enabled."
+                "DEM, DSM, and CHM are shared preprocessing products and are written once per input tile as GeoTIFF when enabled. Classification cleanup can optionally prioritize vegetation classes and use PDAL to improve ground labeling when available. If you have multiple PDAL installs, set an explicit pdal.exe path and test it here."
             )
         )
         card.body_layout.addLayout(form)
@@ -285,12 +312,14 @@ class MainWindow(QMainWindow):
         card = CardFrame("Execution")
         card.body_layout.addWidget(
             self._hint_label(
-                "Use worker parallelism either across files in folder batch mode or across enabled algorithms in single-file mode. You can also keep a folder batch running after file or algorithm errors, write those errors to a log file, and optionally merge all processed tile outputs into combined per-algorithm tree and crown layers."
+                "Use worker parallelism either across files in folder batch mode or across enabled algorithms in single-file mode. You can also keep a folder batch running after file or algorithm errors, write those errors to a log file, optionally merge all processed tile outputs into combined per-algorithm tree and crown layers, and turn on stage-by-stage verbose logging for debugging."
             )
         )
         form = QFormLayout()
         form.setHorizontalSpacing(16)
         form.setVerticalSpacing(12)
+        self.verbose_processing_log_check = QCheckBox("Verbose processing log (stage-by-stage messages)")
+        self.verbose_processing_log_check.setChecked(False)
         self.parallel_check = QCheckBox("Enable parallel processing for folder mode")
         self.parallel_check.setChecked(True)
         self.combine_batch_outputs_check = QCheckBox(
@@ -308,6 +337,7 @@ class MainWindow(QMainWindow):
         self.parallel_workers_spin.setRange(1, cpu_total)
         self.parallel_workers_spin.setValue(max(1, min(8, cpu_total)))
         form.addRow("", self.single_file_parallel_check)
+        form.addRow("", self.verbose_processing_log_check)
         form.addRow("", self.combine_batch_outputs_check)
         form.addRow("", self.continue_folder_on_error_check)
         form.addRow("", self.parallel_check)
@@ -491,6 +521,9 @@ class MainWindow(QMainWindow):
         self.single_file_parallel_check.toggled.connect(self._update_parallel_ui)
         self.input_button.clicked.connect(self._browse_input)
         self.output_button.clicked.connect(self._browse_output)
+        self.pdal_browse_button.clicked.connect(self._browse_pdal_executable)
+        self.pdal_test_button.clicked.connect(self._test_pdal_backend)
+        self.pdal_executable_edit.textChanged.connect(self._refresh_pdal_status_label)
         self.save_config_button.clicked.connect(self._save_run_config)
         self.load_config_button.clicked.connect(self._load_run_config)
         self.reset_defaults_button.clicked.connect(self._reset_to_defaults)
@@ -536,6 +569,64 @@ class MainWindow(QMainWindow):
         if selected:
             self.output_edit.setText(selected)
 
+    def _browse_pdal_executable(self) -> None:
+        start_path = self.pdal_executable_edit.text().strip() or str(Path.home())
+        selected, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select PDAL executable",
+            start_path,
+            "Executable (*.exe);;All files (*)",
+        )
+        if selected:
+            self.pdal_executable_edit.setText(selected)
+
+    def _refresh_pdal_status_label(self) -> None:
+        configured = self.pdal_executable_edit.text().strip()
+        if configured:
+            name = Path(configured).name or configured
+            self.pdal_status_label.setText(
+                f"PDAL backend preference: test and use the explicit executable first ({name})."
+            )
+            return
+        self.pdal_status_label.setText(
+            "PDAL backend preference: auto-discover the Python module first, then pdal.exe on PATH."
+        )
+
+    def _test_pdal_backend(self) -> None:
+        preferred_path = self.pdal_executable_edit.text().strip()
+        self.pdal_test_button.setEnabled(False)
+        try:
+            result = validate_pdal_backend(preferred_path or None, smoke_test=True)
+        except Exception as exc:
+            self.pdal_status_label.setText(f"PDAL validation failed: {exc}")
+            QMessageBox.critical(self, "PDAL validation failed", str(exc))
+            return
+        finally:
+            self.pdal_test_button.setEnabled(True)
+
+        if result.get("available"):
+            source = str(result.get("source") or "unknown")
+            version = str(result.get("version") or "PDAL version unavailable")
+            executable_path = result.get("executable_path")
+            backend = str(result.get("backend") or "unknown")
+            if executable_path:
+                message = f"PDAL ready via {source} ({backend})\n{version}\n{executable_path}"
+            else:
+                message = f"PDAL ready via {source} ({backend})\n{version}"
+            self.pdal_status_label.setText(f"PDAL ready: {version}")
+            self._append_log(message)
+            QMessageBox.information(self, "PDAL validation succeeded", message)
+            return
+
+        reason = str(result.get("reason") or "Unknown PDAL validation failure.")
+        missing = result.get("missing_drivers") or []
+        detail = reason
+        if missing:
+            detail = f"{reason}\nMissing drivers: {', '.join(str(item) for item in missing)}"
+        self.pdal_status_label.setText(f"PDAL validation failed: {reason}")
+        self._append_log(f"PDAL validation failed: {detail}")
+        QMessageBox.warning(self, "PDAL validation failed", detail)
+
     def _current_mode(self) -> str:
         return "single" if self.mode_combo.currentIndex() == 0 else "folder"
 
@@ -556,6 +647,11 @@ class MainWindow(QMainWindow):
         if index >= 0:
             combo.setCurrentIndex(index)
 
+    def _set_combo_data(self, combo: QComboBox, value: object) -> None:
+        index = combo.findData(value)
+        if index >= 0:
+            combo.setCurrentIndex(index)
+
     def _apply_settings(self, settings: ProcessingSettings) -> None:
         self._set_combo_text(
             self.output_format_combo,
@@ -565,10 +661,14 @@ class MainWindow(QMainWindow):
         self.chm_resolution_spin.setValue(settings.chm_resolution)
         self.ground_resolution_spin.setValue(settings.ground_resolution)
         self.gaussian_sigma_spin.setValue(settings.gaussian_sigma)
+        self._set_combo_data(self.classification_filter_combo, settings.classification_filter_mode)
+        self.use_pdal_refinement_check.setChecked(settings.use_pdal_refinement)
+        self.pdal_executable_edit.setText(settings.pdal_executable_path)
         self.save_dem_check.setChecked(settings.save_dem)
         self.save_dsm_check.setChecked(settings.save_dsm)
         self.save_chm_check.setChecked(settings.save_chm)
         self.single_file_parallel_check.setChecked(settings.parallelize_single_file_algorithms)
+        self.verbose_processing_log_check.setChecked(settings.verbose_processing_log)
         self.combine_batch_outputs_check.setChecked(settings.combine_batch_outputs)
         self.use_ground_classes_check.setChecked(settings.use_ground_classification)
         self.recursive_check.setChecked(settings.recursive_search)
@@ -655,6 +755,7 @@ class MainWindow(QMainWindow):
         hdbscan["overlap"].setValue(settings.hdbscan_3d.overlap)
         hdbscan["reach_distance"].setValue(settings.hdbscan_3d.reach_distance)
 
+        self._refresh_pdal_status_label()
         self._update_parallel_ui()
 
     def _apply_run_config_payload(self, payload: dict[str, object]) -> None:
@@ -923,11 +1024,15 @@ class MainWindow(QMainWindow):
             gaussian_sigma=self.gaussian_sigma_spin.value(),
             min_tree_height=self.min_tree_height_spin.value(),
             use_ground_classification=self.use_ground_classes_check.isChecked(),
+            classification_filter_mode=self.classification_filter_combo.currentData() or "legacy",
+            use_pdal_refinement=self.use_pdal_refinement_check.isChecked(),
+            pdal_executable_path=self.pdal_executable_edit.text().strip(),
             output_format=output_format,
             save_dem=self.save_dem_check.isChecked(),
             save_dsm=self.save_dsm_check.isChecked(),
             save_chm=self.save_chm_check.isChecked(),
             parallelize_single_file_algorithms=self.single_file_parallel_check.isChecked(),
+            verbose_processing_log=self.verbose_processing_log_check.isChecked(),
             combine_batch_outputs=self.combine_batch_outputs_check.isChecked(),
             continue_folder_on_error=self.continue_folder_on_error_check.isChecked(),
             skip_completed_outputs=self.skip_completed_check.isChecked(),
@@ -1023,6 +1128,15 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Missing output folder", "Select an output folder.")
             return None
         settings = self._collect_settings()
+        if settings.pdal_executable_path:
+            pdal_path = Path(settings.pdal_executable_path).expanduser()
+            if not pdal_path.exists() or not pdal_path.is_file():
+                QMessageBox.warning(
+                    self,
+                    "Invalid PDAL executable",
+                    f"Choose an existing pdal.exe file or clear the PDAL executable field.\n\n{pdal_path}",
+                )
+                return None
         if not settings.enabled_algorithms():
             QMessageBox.warning(self, "No algorithms enabled", "Enable at least one detection workflow.")
             return None
@@ -1097,6 +1211,7 @@ class MainWindow(QMainWindow):
         self.worker_thread.started.connect(self.worker.run)
         self.worker.progress.connect(self._handle_progress)
         self.worker.log.connect(self._append_log)
+        self.worker.stage_status.connect(self._handle_stage_status)
         self.worker.finished.connect(self._handle_finished)
         self.worker.cancelled.connect(self._handle_cancelled)
         self.worker.failed.connect(self._handle_failed)
@@ -1124,6 +1239,10 @@ class MainWindow(QMainWindow):
                 self._progress_history.append((stamp, completed))
         self.status_label.setText(f"Processed {completed}/{total}: {current_name}")
         self._update_timing_label()
+
+    def _handle_stage_status(self, text: str) -> None:
+        if self._current_run_mode == "single" and text:
+            self.status_label.setText(text)
 
     def _handle_finished(self, results: list[dict]) -> None:
         self._interrupt_requested = False
