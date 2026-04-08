@@ -121,6 +121,7 @@ class ProcessingSettings:
     combine_batch_outputs: bool = False
     continue_folder_on_error: bool = False
     skip_completed_outputs: bool = False
+    verbose_processing_log: bool = False
     use_parallel: bool = True
     parallel_workers: int = 4
     recursive_search: bool = False
@@ -261,6 +262,15 @@ class SegmentationResult:
 
 
 @dataclass(slots=True)
+class StageEvent:
+    time_offset_s: float
+    file_name: str
+    stage: str
+    message: str
+    algorithm_name: str | None = None
+
+
+@dataclass(slots=True)
 class AlgorithmOutputs:
     name: str
     trees_path: Path
@@ -268,6 +278,7 @@ class AlgorithmOutputs:
     tree_count: int
     execution_seconds: float | None = None
     skipped: bool = False
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
