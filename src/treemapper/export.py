@@ -55,10 +55,20 @@ def _remove_vector_dataset(path: Path) -> None:
             except (FileNotFoundError, PermissionError):
                 continue
         return
-    try:
-        path.unlink()
-    except (FileNotFoundError, PermissionError):
-        pass
+    candidates = [path]
+    if path.suffix.lower() == ".gpkg":
+        candidates.extend(
+            [
+                path.with_name(f"{path.name}-journal"),
+                path.with_name(f"{path.name}-wal"),
+                path.with_name(f"{path.name}-shm"),
+            ]
+        )
+    for candidate in candidates:
+        try:
+            candidate.unlink()
+        except (FileNotFoundError, PermissionError):
+            continue
 
 
 def _write_dataframe_once(
@@ -101,7 +111,7 @@ def _write_geopackage_layers(
     crowns_gdf: gpd.GeoDataFrame | None,
     path: Path,
 ) -> None:
-    engines = ["pyogrio", "fiona"]
+    engines = ["fiona", "pyogrio"]
     errors: list[Exception] = []
     for engine in engines:
         _remove_vector_dataset(path)

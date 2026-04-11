@@ -38,6 +38,7 @@ def test_run_config_roundtrip_restores_full_gui_state() -> None:
     window.input_edit.setText(str(temp_dir / "input_folder"))
     window.output_edit.setText(str(temp_dir / "output_folder"))
     window.output_format_combo.setCurrentText("Shapefile")
+    window.export_tree_points_only_check.setChecked(True)
     window.min_tree_height_spin.setValue(7.5)
     window.chm_resolution_spin.setValue(0.75)
     window.ground_resolution_spin.setValue(1.5)

@@ -199,7 +199,7 @@ def test_worker_combines_folder_outputs_when_enabled(monkeypatch) -> None:
     assert len(combine_calls) == 1
     assert combine_calls[0][1] == output_dir
     assert combine_calls[0][2] == "shapefile"
-    assert any("[00:00][batch][combine] Combining processed folder outputs into merged per-algorithm layers" in line for line in logs)
+    assert any("[00:00][batch][combine] Combining processed folder outputs into merged per-algorithm tree and crown layers" in line for line in logs)
     assert any("Combining processed folder outputs" in line for line in logs)
     assert any("[00:00][batch][combine:Variable Window] Saved combined Variable Window tree points" in line for line in logs)
     assert any("[00:00][batch][combine:Variable Window] Saved combined Variable Window crown polygons" in line for line in logs)

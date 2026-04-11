@@ -39,6 +39,7 @@ ALGORITHM_COMMON_KEYS = (
     "use_pdal_refinement",
     "pdal_executable_path",
     "output_format",
+    "export_tree_points_only",
 )
 
 RASTER_SETTING_KEYS = {
@@ -192,14 +193,22 @@ def _run_algorithm_workflow(
         raise ProcessingCancelled()
     if stage_callback is not None:
         stage_callback("algorithm", "Building tree points and crown polygons", algorithm_name)
-    trees, crowns, postprocess_metadata = build_geodataframes(prepared, result, settings.min_tree_height)
+    trees, crowns, postprocess_metadata = build_geodataframes(
+        prepared,
+        result,
+        settings.min_tree_height,
+        include_crown_geometries=not settings.export_tree_points_only,
+    )
     if _cancel_requested(cancel_flag_path):
         raise ProcessingCancelled()
     with _EXPORT_LOCK:
         if _cancel_requested(cancel_flag_path):
             raise ProcessingCancelled()
         if stage_callback is not None:
-            stage_callback("export", f"Writing {label} outputs ({settings.output_format})", algorithm_name)
+            export_scope = settings.output_format
+            if settings.export_tree_points_only:
+                export_scope = f"{export_scope}, tree points only"
+            stage_callback("export", f"Writing {label} outputs ({export_scope})", algorithm_name)
         output = export_algorithm_outputs(
             source_path=input_path,
             algorithm_name=result.name,

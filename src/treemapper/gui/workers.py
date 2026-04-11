@@ -204,15 +204,20 @@ class ProcessingWorker(QObject):
     def _combine_batch_outputs(self, results: list[dict], total_files: int) -> None:
         if self.mode != "folder" or not self.settings.combine_batch_outputs or not results:
             return
+        combine_description = (
+            "merged per-algorithm tree layers"
+            if self.settings.export_tree_points_only
+            else "merged per-algorithm tree and crown layers"
+        )
         try:
             self.progress.emit(total_files, total_files, COMBINE_PROGRESS_LABEL)
             if self.settings.verbose_processing_log:
                 self._emit_worker_stage(
                     "batch",
                     "combine",
-                    "Combining processed folder outputs into merged per-algorithm layers",
+                    f"Combining processed folder outputs into {combine_description}",
                 )
-            self.log.emit("Combining processed folder outputs into merged per-algorithm tree and crown layers.")
+            self.log.emit(f"Combining processed folder outputs into {combine_description}.")
             combined_outputs = combine_batch_algorithm_outputs(
                 results,
                 self.output_dir,

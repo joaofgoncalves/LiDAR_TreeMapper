@@ -114,6 +114,7 @@ class ProcessingSettings:
     use_pdal_refinement: bool = False
     pdal_executable_path: str = ""
     output_format: OutputFormat = "gpkg"
+    export_tree_points_only: bool = False
     save_dem: bool = False
     save_dsm: bool = False
     save_chm: bool = False

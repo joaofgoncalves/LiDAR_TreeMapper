@@ -143,6 +143,7 @@ def build_geodataframes(
     prepared: PreparedTile,
     result: SegmentationResult,
     min_tree_height: float,
+    include_crown_geometries: bool = True,
 ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, dict[str, int]]:
     labels, polygons = ensure_spatial_outputs(result, prepared.chm, min_tree_height)
     point_mask = prepared.analysis_point_mask
@@ -164,7 +165,7 @@ def build_geodataframes(
         }
 
     point_records: list[dict[str, object]] = []
-    crown_records: list[dict[str, object]] = []
+    crown_records: list[dict[str, object]] | None = [] if include_crown_geometries else None
     rejected_for_low_candidate_points = 0
 
     for label_id, polygon in polygons.items():
@@ -235,7 +236,8 @@ def build_geodataframes(
             "wave_scale": scale_lookup.get(label_id),
         }
         point_records.append(attrs | {"geometry": Point(tree_point_x, tree_point_y)})
-        crown_records.append(attrs | {"geometry": polygon})
+        if crown_records is not None:
+            crown_records.append(attrs | {"geometry": polygon})
 
     if point_records:
         tree_gdf = gpd.GeoDataFrame(point_records, geometry="geometry", crs=prepared.tile.crs)

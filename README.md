@@ -205,11 +205,12 @@ This section documents the main controls that appear in the `Input And Output`, 
 
 ### Processing Card
 
-These settings affect shared preprocessing, output format, and raster generation.
+These settings affect shared preprocessing, output format, raster generation, and whether crown polygon layers are written.
 
 | GUI setting | Meaning |
 | --- | --- |
 | `Output format` | Chooses vector output format: `GeoPackage` or `Shapefile`. |
+| `Export tree points only (skip crown polygon layers)` | Writes only the tree-point layer while keeping the existing height and crown-derived attributes on those points. This skips writing crown polygon geometry and can significantly reduce vector export time. |
 | `Minimum tree height (m)` | Global lower height threshold used throughout the app. Depending on the workflow, it acts as a canopy mask, a seed eligibility threshold, or a lower bound on accepted crowns. |
 | `CHM resolution (m)` | Cell size used to rasterize the canopy-height model. This affects all CHM-based workflows and the resolution of any saved CHM GeoTIFF. |
 | `Ground surface resolution (m)` | Cell size used to estimate the ground surface that normalizes point heights. It also affects the exported DEM resolution. |
@@ -227,7 +228,7 @@ These settings affect shared preprocessing, output format, and raster generation
 Important note:
 
 - DEM, DSM, and CHM are shared preprocessing products. They are not recomputed separately per algorithm.
-- The run-config JSON persists the current `Classification cleanup mode`, `Use PDAL refinement when available`, `PDAL executable`, and `Use LAS class 2 ground classifications when available` settings and restores them on load.
+- The run-config JSON persists the current `Classification cleanup mode`, `Use PDAL refinement when available`, `PDAL executable`, `Export tree points only (skip crown polygon layers)`, and `Use LAS class 2 ground classifications when available` settings and restores them on load.
 - Saved `PDAL executable` paths are machine-specific. If a run-config JSON is moved to another computer, that path may need to be updated and revalidated with `Test PDAL`.
 
 ### Execution Card
@@ -238,7 +239,7 @@ These settings control parallelism, run reuse, folder-batch resilience, and post
 | --- | --- |
 | `Run algorithms in parallel for single-file mode` | In single-file mode, enabled algorithms may run concurrently when more than one workflow is active and `Worker count` is greater than `1`. Shared preprocessing is still done only once for the tile. |
 | `Verbose processing log (stage-by-stage messages)` | Adds timestamped stage messages to the left-side log for file loading, PDAL refinement, DEM/DSM/CHM preprocessing, raster export, algorithm execution, and batch combination. In folder-parallel mode, per-file stage traces are replayed after each file completes rather than streamed live from child processes. |
-| `Combine all processed folder outputs into merged tree and crown layers by algorithm` | In folder mode, concatenates all processed tile outputs by algorithm after the batch finishes. Points and crowns are merged separately. This is a merge of outputs, not a spatial deduplication of overlapping tiles. |
+| `Combine all processed folder outputs into merged tree layers by algorithm (and crowns when exported)` | In folder mode, concatenates all processed tile outputs by algorithm after the batch finishes. Tree points are always merged. Crown layers are merged only when crown polygon export is enabled. This is a merge of outputs, not a spatial deduplication of overlapping tiles. |
 | `Continue folder batch after file or algorithm errors and write an error log` | In folder mode, algorithm- or file-level failures are logged and the batch continues with the remaining work. The log is written to `treemapper_batch_errors_YYYYMMDD_HHMMSS.log` in the output folder. |
 | `Enable parallel processing for folder mode` | In folder mode, files are processed concurrently when `Worker count` is greater than `1`. |
 | `Skip completed file and algorithm outputs when they already match` | Reuses prior outputs only when the app can verify that the input file metadata, app version, relevant settings, and expected outputs still match. Reuse is evaluated per algorithm and per saved raster. |
@@ -253,16 +254,16 @@ Important note:
 Each enabled algorithm writes:
 
 - a tree-point layer with tree-top coordinates and crown or height statistics
-- a crown polygon layer when the workflow produces crowns
+- a crown polygon layer when the workflow produces crowns and crown export is enabled
 - an entry in the summary JSON manifest for that input tile
 
 ### Per-Algorithm Vector Output Naming
 
 - Shapefile:
   - `tile__<algorithm>__trees.shp`
-  - `tile__<algorithm>__crowns.shp`
+  - optionally `tile__<algorithm>__crowns.shp` when crown polygon export is enabled
 - GeoPackage:
-  - `tile__<algorithm>.gpkg` with layers `trees` and `crowns`
+  - `tile__<algorithm>.gpkg` with layer `trees`, and layer `crowns` when crown polygon export is enabled
 
 ### Shared Raster Output Naming
 
@@ -274,9 +275,9 @@ Each enabled algorithm writes:
 
 - Shapefile:
   - `batch_combined__<algorithm>__trees.shp`
-  - `batch_combined__<algorithm>__crowns.shp`
+  - optionally `batch_combined__<algorithm>__crowns.shp` when crown polygon export is enabled
 - GeoPackage:
-  - `batch_combined__<algorithm>.gpkg` with layers `trees` and `crowns`
+  - `batch_combined__<algorithm>.gpkg` with layer `trees`, and layer `crowns` when crown polygon export is enabled
 
 ### Summary JSON
 

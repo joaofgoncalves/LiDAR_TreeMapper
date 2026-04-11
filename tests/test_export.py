@@ -58,6 +58,63 @@ def _crown_gdf(source: str, tree_id: int, x: float, y: float) -> gpd.GeoDataFram
     )
 
 
+def _empty_crown_gdf() -> gpd.GeoDataFrame:
+    return _crown_gdf("empty.las", 0, 0.0, 0.0).iloc[0:0].copy()
+
+
+def test_export_algorithm_outputs_tree_points_only_writes_shapefile_without_crowns() -> None:
+    tmp_path = _make_test_dir("export_points_only_shp")
+    output = export_algorithm_outputs(
+        source_path=Path("tile_a.las"),
+        algorithm_name="variable_window",
+        output_dir=tmp_path,
+        output_format="shapefile",
+        trees_gdf=_tree_gdf("tile_a.las", 1, 10.0, 10.0),
+        crowns_gdf=_empty_crown_gdf(),
+    )
+
+    assert output.trees_path.exists()
+    assert output.crowns_path is None
+    assert not (tmp_path / "tile_a__variable_window__crowns.shp").exists()
+
+    trees = gpd.read_file(output.trees_path)
+    assert len(trees) == 1
+    assert trees["tree_id"].tolist() == [1]
+
+
+def test_export_algorithm_outputs_tree_points_only_uses_geopackage_without_crowns(monkeypatch) -> None:
+    tmp_path = _make_test_dir("export_points_only_gpkg")
+    calls: list[tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, Path]] = []
+
+    def _fake_write_geopackage_layers(
+        trees_gdf: gpd.GeoDataFrame,
+        crowns_gdf: gpd.GeoDataFrame,
+        path: Path,
+    ) -> None:
+        calls.append((trees_gdf.copy(), crowns_gdf.copy(), path))
+        path.write_text("", encoding="utf-8")
+
+    monkeypatch.setattr(export_module, "_write_geopackage_layers", _fake_write_geopackage_layers)
+
+    output = export_algorithm_outputs(
+        source_path=Path("tile_a.las"),
+        algorithm_name="variable_window",
+        output_dir=tmp_path,
+        output_format="gpkg",
+        trees_gdf=_tree_gdf("tile_a.las", 1, 10.0, 10.0),
+        crowns_gdf=_empty_crown_gdf(),
+    )
+
+    assert output.trees_path.exists()
+    assert output.crowns_path is None
+    assert output.trees_path.name == "tile_a__variable_window.gpkg"
+    assert len(calls) == 1
+    trees_gdf, crowns_gdf, path = calls[0]
+    assert path == output.trees_path
+    assert len(trees_gdf) == 1
+    assert crowns_gdf.empty
+
+
 def test_combine_batch_algorithm_outputs_writes_merged_shapefiles() -> None:
     tmp_path = _make_test_dir("export_combine_batch")
     source_dir = tmp_path / "source_outputs"
@@ -113,6 +170,62 @@ def test_combine_batch_algorithm_outputs_writes_merged_shapefiles() -> None:
     crowns = gpd.read_file(crowns_path)
     assert len(trees) == 2
     assert len(crowns) == 2
+    assert set(trees["source"]) == {"tile_a.las", "tile_b.las"}
+
+
+def test_combine_batch_algorithm_outputs_tree_points_only_writes_only_trees() -> None:
+    tmp_path = _make_test_dir("export_combine_batch_points_only")
+    source_dir = tmp_path / "source_outputs"
+    combined_dir = tmp_path / "combined_outputs"
+    source_dir.mkdir(parents=True, exist_ok=True)
+
+    first = export_algorithm_outputs(
+        source_path=Path("tile_a.las"),
+        algorithm_name="variable_window",
+        output_dir=source_dir,
+        output_format="shapefile",
+        trees_gdf=_tree_gdf("tile_a.las", 1, 10.0, 10.0),
+        crowns_gdf=_empty_crown_gdf(),
+    )
+    second = export_algorithm_outputs(
+        source_path=Path("tile_b.las"),
+        algorithm_name="variable_window",
+        output_dir=source_dir,
+        output_format="shapefile",
+        trees_gdf=_tree_gdf("tile_b.las", 2, 20.0, 20.0),
+        crowns_gdf=_empty_crown_gdf(),
+    )
+
+    results = [
+        {
+            "outputs": [
+                {
+                    "name": "variable_window",
+                    "trees_path": str(first.trees_path),
+                    "crowns_path": None,
+                }
+            ]
+        },
+        {
+            "outputs": [
+                {
+                    "name": "variable_window",
+                    "trees_path": str(second.trees_path),
+                    "crowns_path": None,
+                }
+            ]
+        },
+    ]
+
+    combined = combine_batch_algorithm_outputs(results, combined_dir, "shapefile")
+
+    trees_path = combined["variable_window"]["trees"]
+    assert trees_path.exists()
+    assert "crowns" not in combined["variable_window"]
+    assert not (combined_dir / "batch_combined__variable_window__crowns.shp").exists()
+
+    trees = gpd.read_file(trees_path)
+    assert len(trees) == 2
     assert set(trees["source"]) == {"tile_a.las", "tile_b.las"}
 
 

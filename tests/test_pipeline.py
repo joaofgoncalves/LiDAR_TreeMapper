@@ -181,6 +181,46 @@ def test_pipeline_outputs_files() -> None:
     assert all(entry["execution_seconds"] is not None for entry in manifest["outputs"])
 
 
+def test_pipeline_tree_points_only_skips_crown_exports_and_invalidates_skip_cache() -> None:
+    tmp_path = _make_test_dir("pipeline_points_only")
+    lidar_path = tmp_path / "synthetic_points_only.las"
+    output_dir = tmp_path / "outputs"
+    _write_synthetic_las(lidar_path)
+
+    full_settings = ProcessingSettings(
+        chm_resolution=0.75,
+        ground_resolution=2.0,
+        gaussian_sigma=0.8,
+        min_tree_height=4.0,
+        output_format="shapefile",
+    )
+    full_settings.watershed.enabled = False
+    full_settings.enhanced_watershed.enabled = False
+    full_settings.dalponte.enabled = False
+    full_settings.silva.enabled = False
+    full_settings.wavelet.enabled = False
+    full_settings.hdbscan_3d.enabled = False
+
+    first = process_file(lidar_path, output_dir, full_settings)
+    assert len(first.outputs) == 1
+    assert first.outputs[0].crowns_path is not None
+    assert first.outputs[0].crowns_path.exists()
+
+    points_only_settings = ProcessingSettings.from_dict(full_settings.to_dict())
+    points_only_settings.export_tree_points_only = True
+    points_only_settings.skip_completed_outputs = True
+
+    second = process_file(lidar_path, output_dir, points_only_settings)
+
+    assert len(second.outputs) == 1
+    assert second.outputs[0].skipped is False
+    assert second.outputs[0].crowns_path is None
+    assert second.outputs[0].trees_path != first.outputs[0].trees_path
+    manifest = json.loads((output_dir / "synthetic_points_only__summary.json").read_text(encoding="utf-8"))
+    assert manifest["settings"]["export_tree_points_only"] is True
+    assert manifest["outputs"][0]["crowns_path"] is None
+
+
 def test_single_file_algorithm_parallelism_matches_sequential_results() -> None:
     tmp_path = _make_test_dir("pipeline_single_parallel")
     lidar_path = tmp_path / "synthetic_parallel.las"

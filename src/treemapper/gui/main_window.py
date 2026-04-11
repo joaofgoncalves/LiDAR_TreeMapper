@@ -245,6 +245,10 @@ class MainWindow(QMainWindow):
 
         self.output_format_combo = QComboBox()
         self.output_format_combo.addItems(["GeoPackage", "Shapefile"])
+        self.export_tree_points_only_check = QCheckBox(
+            "Export tree points only (skip crown polygon layers)"
+        )
+        self.export_tree_points_only_check.setChecked(False)
         self.min_tree_height_spin = self._double_spin(1.0, 80.0, 3.0, 0.1)
         self.chm_resolution_spin = self._double_spin(0.1, 5.0, 0.5, 0.1)
         self.ground_resolution_spin = self._double_spin(0.25, 10.0, 2.0, 0.25)
@@ -281,6 +285,7 @@ class MainWindow(QMainWindow):
         self.recursive_check = QCheckBox("Scan subfolders in batch mode")
 
         form.addRow("Output format", self.output_format_combo)
+        form.addRow("", self.export_tree_points_only_check)
         form.addRow("Minimum tree height (m)", self.min_tree_height_spin)
         form.addRow("CHM resolution (m)", self.chm_resolution_spin)
         form.addRow("Ground surface resolution (m)", self.ground_resolution_spin)
@@ -302,7 +307,7 @@ class MainWindow(QMainWindow):
         form.addRow("", self.recursive_check)
         card.body_layout.addWidget(
             self._hint_label(
-                "DEM, DSM, and CHM are shared preprocessing products and are written once per input tile as GeoTIFF when enabled. Classification cleanup can optionally prioritize vegetation classes and use PDAL to improve ground labeling when available. If you have multiple PDAL installs, set an explicit pdal.exe path and test it here."
+                "DEM, DSM, and CHM are shared preprocessing products and are written once per input tile as GeoTIFF when enabled. Tree-points-only export keeps the existing height and crown-derived attributes on the tree layer but skips writing crown polygon geometry, which reduces vector export time. Classification cleanup can optionally prioritize vegetation classes and use PDAL to improve ground labeling when available. If you have multiple PDAL installs, set an explicit pdal.exe path and test it here."
             )
         )
         card.body_layout.addLayout(form)
@@ -312,7 +317,7 @@ class MainWindow(QMainWindow):
         card = CardFrame("Execution")
         card.body_layout.addWidget(
             self._hint_label(
-                "Use worker parallelism either across files in folder batch mode or across enabled algorithms in single-file mode. You can also keep a folder batch running after file or algorithm errors, write those errors to a log file, optionally merge all processed tile outputs into combined per-algorithm tree and crown layers, and turn on stage-by-stage verbose logging for debugging."
+                "Use worker parallelism either across files in folder batch mode or across enabled algorithms in single-file mode. You can also keep a folder batch running after file or algorithm errors, write those errors to a log file, optionally merge all processed tile outputs into combined per-algorithm tree layers and crown layers when available, and turn on stage-by-stage verbose logging for debugging."
             )
         )
         form = QFormLayout()
@@ -323,7 +328,7 @@ class MainWindow(QMainWindow):
         self.parallel_check = QCheckBox("Enable parallel processing for folder mode")
         self.parallel_check.setChecked(True)
         self.combine_batch_outputs_check = QCheckBox(
-            "Combine all processed folder outputs into merged tree and crown layers by algorithm"
+            "Combine all processed folder outputs into merged tree layers by algorithm (and crowns when exported)"
         )
         self.combine_batch_outputs_check.setChecked(False)
         self.continue_folder_on_error_check = QCheckBox(
@@ -664,6 +669,7 @@ class MainWindow(QMainWindow):
         self._set_combo_data(self.classification_filter_combo, settings.classification_filter_mode)
         self.use_pdal_refinement_check.setChecked(settings.use_pdal_refinement)
         self.pdal_executable_edit.setText(settings.pdal_executable_path)
+        self.export_tree_points_only_check.setChecked(settings.export_tree_points_only)
         self.save_dem_check.setChecked(settings.save_dem)
         self.save_dsm_check.setChecked(settings.save_dsm)
         self.save_chm_check.setChecked(settings.save_chm)
@@ -1028,6 +1034,7 @@ class MainWindow(QMainWindow):
             use_pdal_refinement=self.use_pdal_refinement_check.isChecked(),
             pdal_executable_path=self.pdal_executable_edit.text().strip(),
             output_format=output_format,
+            export_tree_points_only=self.export_tree_points_only_check.isChecked(),
             save_dem=self.save_dem_check.isChecked(),
             save_dsm=self.save_dsm_check.isChecked(),
             save_chm=self.save_chm_check.isChecked(),
