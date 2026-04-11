@@ -1,16 +1,21 @@
 from __future__ import annotations
 
 from math import pi
+import time
+from typing import Literal
 
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+from scipy.spatial import cKDTree
 from shapely import contains_xy
 from shapely.geometry import Point, box
 from shapely.ops import unary_union
 
 from .models import RasterGrid, SeedSet, SegmentationResult
 from .preprocessing import PreparedTile
+
+PointAttributeMode = Literal["full", "minimal", "height_stats"]
 
 _TREE_OUTPUT_COLUMNS = [
     "algorithm",
@@ -38,6 +43,55 @@ _TREE_OUTPUT_COLUMNS = [
     "wave_scale",
     "geometry",
 ]
+
+_FAST_TREE_OUTPUT_COLUMNS = [
+    "algorithm",
+    "source",
+    "tree_id",
+    "tree_h",
+    "pt_count",
+    "seed_h",
+    "seed_x",
+    "seed_y",
+    "wave_scale",
+    "geometry",
+]
+
+_FAST_HEIGHT_STATS_TREE_OUTPUT_COLUMNS = [
+    "algorithm",
+    "source",
+    "tree_id",
+    "tree_h",
+    "h_mean",
+    "h_p95",
+    "h_std",
+    "base_h",
+    "pt_count",
+    "seed_h",
+    "seed_x",
+    "seed_y",
+    "wave_scale",
+    "geometry",
+]
+
+_POSTPROCESS_TIMING_KEYS = (
+    "spatial_outputs",
+    "point_metric_assignment",
+    "crown_polygon_metrics",
+    "geodataframe_build",
+)
+
+
+def _new_postprocess_timing() -> dict[str, float]:
+    return {key: 0.0 for key in _POSTPROCESS_TIMING_KEYS}
+
+
+def _add_elapsed(timings: dict[str, float], key: str, started_at: float) -> None:
+    timings[key] = timings.get(key, 0.0) + (time.perf_counter() - started_at)
+
+
+def _round_timings(timings: dict[str, float]) -> dict[str, float]:
+    return {key: round(float(timings.get(key, 0.0)), 6) for key in _POSTPROCESS_TIMING_KEYS}
 
 
 def polygons_to_labels(
@@ -119,6 +173,15 @@ def _seed_lookup(seeds: SeedSet) -> dict[int, dict[str, float]]:
     return lookup
 
 
+def _scale_lookup(seeds: SeedSet) -> dict[int, float]:
+    if seeds.scales is None or seeds.scales.size != seeds.label_ids.size:
+        return {}
+    return {
+        int(label_id): float(scale)
+        for label_id, scale in zip(seeds.label_ids, seeds.scales, strict=False)
+    }
+
+
 def _polygon_axis_lengths(polygon: object) -> tuple[float, float]:
     rect = polygon.minimum_rotated_rectangle
     coords = list(rect.exterior.coords)
@@ -133,19 +196,27 @@ def _polygon_axis_lengths(polygon: object) -> tuple[float, float]:
     return lengths[-1], lengths[0]
 
 
-def _empty_geodataframe(crs: object | None) -> gpd.GeoDataFrame:
-    frame = pd.DataFrame(columns=_TREE_OUTPUT_COLUMNS)
+def _empty_geodataframe(
+    crs: object | None,
+    columns: list[str] | None = None,
+) -> gpd.GeoDataFrame:
+    frame = pd.DataFrame(columns=columns or _TREE_OUTPUT_COLUMNS)
     frame["geometry"] = pd.Series(dtype=object)
     return gpd.GeoDataFrame(frame, geometry="geometry", crs=crs)
 
 
-def build_geodataframes(
+def _build_full_geodataframes(
     prepared: PreparedTile,
     result: SegmentationResult,
     min_tree_height: float,
-    include_crown_geometries: bool = True,
+    include_crown_geometries: bool,
+    timings: dict[str, float],
 ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, dict[str, int]]:
+    spatial_started_at = time.perf_counter()
     labels, polygons = ensure_spatial_outputs(result, prepared.chm, min_tree_height)
+    _add_elapsed(timings, "spatial_outputs", spatial_started_at)
+
+    point_started_at = time.perf_counter()
     point_mask = prepared.analysis_point_mask
     point_x = prepared.tile.x[point_mask]
     point_y = prepared.tile.y[point_mask]
@@ -157,20 +228,18 @@ def build_geodataframes(
     else:
         point_labels = labels[prepared.analysis_rows, prepared.analysis_cols]
     seed_lookup = _seed_lookup(result.seeds)
-    scale_lookup = {}
-    if result.seeds.scales is not None and result.seeds.scales.size == result.seeds.label_ids.size:
-        scale_lookup = {
-            int(label_id): float(scale)
-            for label_id, scale in zip(result.seeds.label_ids, result.seeds.scales, strict=False)
-        }
+    scale_lookup = _scale_lookup(result.seeds)
+    _add_elapsed(timings, "point_metric_assignment", point_started_at)
 
     point_records: list[dict[str, object]] = []
     crown_records: list[dict[str, object]] | None = [] if include_crown_geometries else None
     rejected_for_low_candidate_points = 0
 
     for label_id, polygon in polygons.items():
+        point_started_at = time.perf_counter()
         label_mask = labels == label_id
         if not label_mask.any():
+            _add_elapsed(timings, "point_metric_assignment", point_started_at)
             continue
         crown_heights = prepared.chm.data[label_mask]
         label_points = point_labels == label_id
@@ -180,6 +249,7 @@ def build_geodataframes(
         point_count = int(label_points.sum())
         if prepared.class_aware_mode and point_count < 3:
             rejected_for_low_candidate_points += 1
+            _add_elapsed(timings, "point_metric_assignment", point_started_at)
             continue
         if point_count > 0:
             local_heights = point_h[label_points]
@@ -198,7 +268,9 @@ def build_geodataframes(
             mean_height = float(np.nanmean(crown_heights))
             p95_height = float(np.nanpercentile(crown_heights, 95))
             std_height = float(np.nanstd(crown_heights))
+        _add_elapsed(timings, "point_metric_assignment", point_started_at)
 
+        crown_started_at = time.perf_counter()
         crown_area = float(polygon.area)
         crown_perimeter = float(polygon.length)
         max_diameter, min_diameter = _polygon_axis_lengths(polygon)
@@ -209,6 +281,7 @@ def build_geodataframes(
         solidity = 0.0 if convex_area == 0 else crown_area / convex_area
         equivalent_diameter = 0.0 if crown_area <= 0 else 2.0 * np.sqrt(crown_area / pi)
         relief_ratio = 0.0 if crown_depth == 0 else (mean_height - base_height) / crown_depth
+        _add_elapsed(timings, "crown_polygon_metrics", crown_started_at)
 
         attrs = {
             "algorithm": result.name,
@@ -239,6 +312,7 @@ def build_geodataframes(
         if crown_records is not None:
             crown_records.append(attrs | {"geometry": polygon})
 
+    gdf_started_at = time.perf_counter()
     if point_records:
         tree_gdf = gpd.GeoDataFrame(point_records, geometry="geometry", crs=prepared.tile.crs)
     else:
@@ -253,4 +327,195 @@ def build_geodataframes(
     if not crown_gdf.empty:
         crown_gdf.sort_values(["source", "tree_id"], inplace=True)
         crown_gdf.reset_index(drop=True, inplace=True)
+    _add_elapsed(timings, "geodataframe_build", gdf_started_at)
     return tree_gdf, crown_gdf, {"rejected_for_low_candidate_points": rejected_for_low_candidate_points}
+
+
+def _minimal_label_ids(
+    result: SegmentationResult,
+    labels: np.ndarray | None,
+    point_labels: np.ndarray | None,
+) -> list[int]:
+    if labels is not None:
+        return [int(label_id) for label_id in np.unique(labels) if int(label_id) > 0]
+    if point_labels is not None:
+        return [int(label_id) for label_id in np.unique(point_labels) if int(label_id) > 0]
+    return [int(label_id) for label_id in result.seeds.label_ids]
+
+
+def _nearest_seed_point_labels(
+    point_x: np.ndarray,
+    point_y: np.ndarray,
+    seeds: SeedSet,
+) -> np.ndarray | None:
+    if point_x.size == 0 or seeds.label_ids.size == 0:
+        return None
+    tree = cKDTree(np.column_stack([seeds.xs, seeds.ys]))
+    _, indices = tree.query(np.column_stack([point_x, point_y]), k=1)
+    return seeds.label_ids[np.asarray(indices, dtype=np.int64)].astype(np.int32, copy=False)
+
+
+def _build_fast_tree_geodataframes(
+    prepared: PreparedTile,
+    result: SegmentationResult,
+    timings: dict[str, float],
+    include_height_stats: bool,
+) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, dict[str, int | str]]:
+    spatial_started_at = time.perf_counter()
+    labels = result.labels
+    _add_elapsed(timings, "spatial_outputs", spatial_started_at)
+
+    point_started_at = time.perf_counter()
+    point_mask = prepared.analysis_point_mask
+    point_x = prepared.tile.x[point_mask]
+    point_y = prepared.tile.y[point_mask]
+    point_h = prepared.normalized_heights[point_mask]
+    if result.point_labels is not None:
+        if result.point_labels.shape[0] != prepared.tile.x.shape[0]:
+            raise ValueError("Point-label output does not match the input point-cloud length.")
+        point_labels = result.point_labels[point_mask]
+        point_assignment_source = "point_labels"
+    elif labels is not None:
+        point_labels = labels[prepared.analysis_rows, prepared.analysis_cols]
+        point_assignment_source = "labels"
+    elif include_height_stats:
+        point_labels = _nearest_seed_point_labels(point_x, point_y, result.seeds)
+        point_assignment_source = "nearest_seed" if point_labels is not None else "none"
+    else:
+        point_labels = None
+        point_assignment_source = "none"
+    label_ids = _minimal_label_ids(result, labels, point_labels)
+    seed_lookup = _seed_lookup(result.seeds)
+    scale_lookup = _scale_lookup(result.seeds)
+
+    point_records: list[dict[str, object]] = []
+    rejected_for_low_candidate_points = 0
+    fast_minimal_seed_fallbacks = 0
+    fast_height_stats_seed_fallbacks = 0
+    missing_seed_records = 0
+    for label_id in label_ids:
+        seed = seed_lookup.get(label_id)
+        if seed is None:
+            missing_seed_records += 1
+            continue
+        tree_point_x = seed["x"]
+        tree_point_y = seed["y"]
+        tree_height = seed["height"]
+        point_count = 0
+        local_heights: np.ndarray | None = None
+        if point_labels is not None:
+            label_points = point_labels == label_id
+            point_count = int(label_points.sum())
+            if prepared.class_aware_mode and point_count < 3:
+                rejected_for_low_candidate_points += 1
+                continue
+            if point_count > 0:
+                local_heights = point_h[label_points]
+                local_x = point_x[label_points]
+                local_y = point_y[label_points]
+                max_idx = int(np.argmax(local_heights))
+                tree_height = float(local_heights[max_idx])
+                tree_point_x = float(local_x[max_idx])
+                tree_point_y = float(local_y[max_idx])
+            else:
+                fast_minimal_seed_fallbacks += 1
+        else:
+            fast_minimal_seed_fallbacks += 1
+        attrs = {
+            "algorithm": result.name,
+            "source": prepared.tile.path.name,
+            "tree_id": int(label_id),
+            "tree_h": float(tree_height),
+        }
+        if include_height_stats:
+            label_mask = labels == label_id if labels is not None else None
+            if local_heights is not None and local_heights.size > 0:
+                base_height = float(np.percentile(local_heights, 15))
+                mean_height = float(local_heights.mean())
+                p95_height = float(np.percentile(local_heights, 95))
+                std_height = float(local_heights.std())
+            elif label_mask is not None and label_mask.any():
+                crown_heights = prepared.chm.data[label_mask]
+                base_height = float(np.nanmin(crown_heights))
+                mean_height = float(np.nanmean(crown_heights))
+                p95_height = float(np.nanpercentile(crown_heights, 95))
+                std_height = float(np.nanstd(crown_heights))
+                fast_height_stats_seed_fallbacks += 1
+            else:
+                base_height = float(tree_height)
+                mean_height = float(tree_height)
+                p95_height = float(tree_height)
+                std_height = 0.0
+                fast_height_stats_seed_fallbacks += 1
+            attrs.update(
+                {
+                    "h_mean": mean_height,
+                    "h_p95": p95_height,
+                    "h_std": std_height,
+                    "base_h": base_height,
+                }
+            )
+        attrs.update(
+            {
+                "pt_count": point_count,
+                "seed_h": seed["height"],
+                "seed_x": seed["x"],
+                "seed_y": seed["y"],
+                "wave_scale": scale_lookup.get(label_id),
+            }
+        )
+        point_records.append(attrs | {"geometry": Point(tree_point_x, tree_point_y)})
+    _add_elapsed(timings, "point_metric_assignment", point_started_at)
+
+    gdf_started_at = time.perf_counter()
+    output_columns = _FAST_HEIGHT_STATS_TREE_OUTPUT_COLUMNS if include_height_stats else _FAST_TREE_OUTPUT_COLUMNS
+    if point_records:
+        tree_gdf = gpd.GeoDataFrame(point_records, geometry="geometry", crs=prepared.tile.crs)
+    else:
+        tree_gdf = _empty_geodataframe(prepared.tile.crs, columns=output_columns)
+    crown_gdf = _empty_geodataframe(prepared.tile.crs)
+    if not tree_gdf.empty:
+        tree_gdf.sort_values(["source", "tree_id"], inplace=True)
+        tree_gdf.reset_index(drop=True, inplace=True)
+    _add_elapsed(timings, "geodataframe_build", gdf_started_at)
+    return (
+        tree_gdf,
+        crown_gdf,
+        {
+            "rejected_for_low_candidate_points": rejected_for_low_candidate_points,
+            "fast_minimal_seed_fallbacks": fast_minimal_seed_fallbacks,
+            "fast_height_stats_seed_fallbacks": fast_height_stats_seed_fallbacks,
+            "missing_seed_records": missing_seed_records,
+            "point_assignment_source": point_assignment_source,
+        },
+    )
+
+
+def build_geodataframes(
+    prepared: PreparedTile,
+    result: SegmentationResult,
+    min_tree_height: float,
+    include_crown_geometries: bool = True,
+    point_attribute_mode: PointAttributeMode = "full",
+) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, dict[str, object]]:
+    if point_attribute_mode not in {"full", "minimal", "height_stats"}:
+        raise ValueError(f"Unsupported point attribute mode: {point_attribute_mode}")
+    timings = _new_postprocess_timing()
+    if point_attribute_mode in {"minimal", "height_stats"}:
+        tree_gdf, crown_gdf, metadata = _build_fast_tree_geodataframes(
+            prepared,
+            result,
+            timings,
+            include_height_stats=point_attribute_mode == "height_stats",
+        )
+    else:
+        tree_gdf, crown_gdf, metadata = _build_full_geodataframes(
+            prepared,
+            result,
+            min_tree_height,
+            include_crown_geometries=include_crown_geometries,
+            timings=timings,
+        )
+    metadata["point_attribute_mode"] = point_attribute_mode
+    metadata["timing_seconds"] = _round_timings(timings)
+    return tree_gdf, crown_gdf, metadata

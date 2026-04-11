@@ -38,7 +38,12 @@ def watershed_labels(
     return labels.astype(np.int32)
 
 
-def run(chm: RasterGrid, min_tree_height: float, config: WatershedConfig) -> SegmentationResult:
+def run(
+    chm: RasterGrid,
+    min_tree_height: float,
+    config: WatershedConfig,
+    build_labels: bool = True,
+) -> SegmentationResult:
     seeds = detect_variable_window_seeds(
         chm=chm,
         min_tree_height=min_tree_height,
@@ -47,6 +52,12 @@ def run(chm: RasterGrid, min_tree_height: float, config: WatershedConfig) -> Seg
         max_window_size=config.max_window_size,
         min_separation=config.min_separation,
     )
+    if not build_labels:
+        return SegmentationResult(
+            name="watershed",
+            seeds=seeds,
+            metadata={"crown_segmentation_built": False},
+        )
     labels = watershed_labels(
         chm=chm,
         seeds=seeds,

@@ -1,6 +1,6 @@
 # LiDAR Tree Mapper
 
-LiDAR Tree Mapper is a desktop application for detecting individual trees from airborne LAS/LAZ point clouds and exporting tree-center points plus crown-derived attributes to Shapefile or GeoPackage.
+LiDAR Tree Mapper is a desktop application for detecting individual trees from airborne LAS/LAZ point clouds and exporting tree-center points, optional crown-derived attributes, and optional crown polygons to Shapefile or GeoPackage.
 
 ## First-Time Setup
 
@@ -174,7 +174,7 @@ If `pip` tries to compile geospatial dependencies from source, the safest fix is
 - Skip-existing logic based on the input file metadata, app version, settings, and output existence
 - Continue-on-error folder mode with batch error logging
 - Optional folder-batch combination of per-algorithm tree and crown outputs
-- Summary JSON output with per-algorithm execution times
+- Summary JSON output with per-algorithm execution and postprocessing timing breakdowns
 
 ## Run
 
@@ -190,9 +190,9 @@ treemapper
 
 ## GUI Parameter Reference
 
-This section documents the main controls that appear in the `Input And Output`, `Processing`, and `Execution` cards.
+This section documents the main controls that appear in the `Input/Output options`, `Processing`, and `Execution` cards.
 
-### Input And Output Card
+### Input/Output Options Card
 
 | GUI setting | Meaning |
 | --- | --- |
@@ -200,7 +200,7 @@ This section documents the main controls that appear in the `Input And Output`, 
 | `Input file` / `Input folder` | Path to the LAS/LAZ file to process, or to the folder whose LAS/LAZ contents will be scanned. In folder mode, recursion depends on `Scan subfolders in batch mode`. |
 | `Output folder` | Directory where vectors, GeoTIFFs, summary JSON files, and optional error logs or combined batch outputs are written. |
 | `Load Config` | Opens a saved run-configuration JSON file and restores the GUI state from it. |
-| `Save Config` | Writes the current GUI state to a versioned JSON file. This includes global settings and every algorithm toggle and parameter, including classification cleanup mode, PDAL refinement, the explicit `pdal.exe` path, use of LAS class `2` ground points, single-file algorithm parallelism, verbose stage logging, continue-on-error, skip-existing, and batch-combine behavior. |
+| `Save Config` | Writes the current GUI state to a versioned JSON file. This includes global settings and every algorithm toggle and parameter, including classification cleanup mode, PDAL refinement, the explicit `pdal.exe` path, use of LAS class `2` ground points, point-only and fast point-only export, single-file algorithm parallelism, verbose stage logging, continue-on-error, skip-existing, and batch-combine behavior. |
 | `Reset Defaults` | Resets the GUI to its startup state, equivalent to reopening the app. |
 
 ### Processing Card
@@ -211,6 +211,8 @@ These settings affect shared preprocessing, output format, raster generation, an
 | --- | --- |
 | `Output format` | Chooses vector output format: `GeoPackage` or `Shapefile`. |
 | `Export tree points only (skip crown polygon layers)` | Writes only the tree-point layer while keeping the existing height and crown-derived attributes on those points. This skips writing crown polygon geometry and can significantly reduce vector export time. |
+| `Fast point-only output (ID + height only; skip crown metrics)` | Available only when tree-points-only export is enabled. Writes a minimal tree-point layer and skips crown polygon materialization, crown-derived attribute calculations, and detachable crown segmentation steps where the selected workflow supports seed-only output. |
+| `Fast point-only with height stats (skip crown metrics)` | Intermediate fast mode. Also requires tree-points-only export, skips crown polygon materialization and crown-derived metrics, but keeps point-height statistics on the tree layer: mean, 95th percentile, standard deviation, and base height. |
 | `Minimum tree height (m)` | Global lower height threshold used throughout the app. Depending on the workflow, it acts as a canopy mask, a seed eligibility threshold, or a lower bound on accepted crowns. |
 | `CHM resolution (m)` | Cell size used to rasterize the canopy-height model. This affects all CHM-based workflows and the resolution of any saved CHM GeoTIFF. |
 | `Ground surface resolution (m)` | Cell size used to estimate the ground surface that normalizes point heights. It also affects the exported DEM resolution. |
@@ -228,7 +230,7 @@ These settings affect shared preprocessing, output format, raster generation, an
 Important note:
 
 - DEM, DSM, and CHM are shared preprocessing products. They are not recomputed separately per algorithm.
-- The run-config JSON persists the current `Classification cleanup mode`, `Use PDAL refinement when available`, `PDAL executable`, `Export tree points only (skip crown polygon layers)`, and `Use LAS class 2 ground classifications when available` settings and restores them on load.
+- The run-config JSON persists the current `Classification cleanup mode`, `Use PDAL refinement when available`, `PDAL executable`, `Export tree points only (skip crown polygon layers)`, both fast point-only modes, and `Use LAS class 2 ground classifications when available` settings and restores them on load.
 - Saved `PDAL executable` paths are machine-specific. If a run-config JSON is moved to another computer, that path may need to be updated and revalidated with `Test PDAL`.
 
 ### Execution Card
@@ -292,12 +294,13 @@ The summary records, among other fields:
 - output paths for each enabled algorithm
 - whether an algorithm result was newly generated or skipped
 - per-algorithm `execution_seconds`
+- per-algorithm `timing_seconds` for detection, postprocessing, crown metrics, export, and total workflow time
 - any saved preprocessing rasters
 - warnings, errors, and cancellation state
 
 ### Exported Attributes
 
-The exported tree points and crown polygons include attributes such as:
+In the default full-attribute modes, exported tree points and crown polygons include attributes such as:
 
 - tree height
 - mean, standard deviation, and 95th-percentile height
@@ -310,6 +313,8 @@ The exported tree points and crown polygons include attributes such as:
 - solidity
 - relief ratio
 - point count assigned to the tree
+
+Fast point-only output intentionally drops the height-distribution and crown-derived attributes above and keeps only `algorithm`, `source`, `tree_id`, `tree_h`, `pt_count`, `seed_h`, `seed_x`, `seed_y`, `wave_scale`, and point geometry. The intermediate fast point-only height-stats mode keeps those fields plus `h_mean`, `h_p95`, `h_std`, and `base_h`, while still omitting crown metrics such as `crown_area`, `crown_peri`, `crown_dpth`, `diam_max`, `diam_min`, `compact`, `solidity`, and `relief`. The summary `timing_seconds` block can be used to see whether remaining runtime is in detection itself or in postprocessing/export.
 
 ## Important Scope Note
 

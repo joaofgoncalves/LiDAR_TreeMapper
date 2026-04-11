@@ -34,11 +34,13 @@ def test_run_config_roundtrip_restores_full_gui_state() -> None:
     config_path = temp_dir / "run_config.json"
 
     window = MainWindow()
+    assert window._collect_settings().enabled_algorithms() == []
     window.mode_combo.setCurrentIndex(1)
     window.input_edit.setText(str(temp_dir / "input_folder"))
     window.output_edit.setText(str(temp_dir / "output_folder"))
     window.output_format_combo.setCurrentText("Shapefile")
     window.export_tree_points_only_check.setChecked(True)
+    window.fast_point_only_height_stats_check.setChecked(True)
     window.min_tree_height_spin.setValue(7.5)
     window.chm_resolution_spin.setValue(0.75)
     window.ground_resolution_spin.setValue(1.5)
@@ -141,6 +143,41 @@ def test_single_file_parallel_toggle_controls_worker_count() -> None:
     window.close()
 
 
+def test_fast_point_only_toggle_is_gated_by_tree_points_only() -> None:
+    _app()
+    window = MainWindow()
+
+    assert not window.fast_point_only_attributes_check.isEnabled()
+    assert not window.fast_point_only_height_stats_check.isEnabled()
+    assert not window._collect_settings().fast_point_only_attributes
+    assert not window._collect_settings().fast_point_only_height_stats
+
+    window.export_tree_points_only_check.setChecked(True)
+    assert window.fast_point_only_attributes_check.isEnabled()
+    assert window.fast_point_only_height_stats_check.isEnabled()
+    window.fast_point_only_attributes_check.setChecked(True)
+
+    settings = window._collect_settings()
+    assert settings.export_tree_points_only is True
+    assert settings.fast_point_only_attributes is True
+    assert settings.fast_point_only_height_stats is False
+
+    window.fast_point_only_height_stats_check.setChecked(True)
+    settings = window._collect_settings()
+    assert settings.export_tree_points_only is True
+    assert settings.fast_point_only_attributes is False
+    assert settings.fast_point_only_height_stats is True
+
+    window.export_tree_points_only_check.setChecked(False)
+    assert not window.fast_point_only_attributes_check.isEnabled()
+    assert not window.fast_point_only_height_stats_check.isEnabled()
+    assert not window.fast_point_only_attributes_check.isChecked()
+    assert not window.fast_point_only_height_stats_check.isChecked()
+    assert window._collect_settings().fast_point_only_attributes is False
+    assert window._collect_settings().fast_point_only_height_stats is False
+    window.close()
+
+
 def test_interrupt_button_follows_running_state() -> None:
     _app()
     window = MainWindow()
@@ -230,7 +267,8 @@ def test_reset_defaults_restores_startup_gui_state() -> None:
     assert window.mode_combo.currentIndex() == 0
     assert window.input_edit.text() == ""
     assert window.output_edit.text() == ""
-    assert window._collect_settings().to_dict() == ProcessingSettings().to_dict()
+    assert window._collect_settings().to_dict() == MainWindow._default_gui_settings().to_dict()
+    assert window._collect_settings().enabled_algorithms() == []
     assert not window.algorithm_sections["wavelet"].is_expanded()
     assert window.progress_bar.value() == 0
     assert window.timing_label.text() == "Elapsed: --\nRemaining: --"
@@ -264,10 +302,10 @@ def test_test_pdal_backend_updates_status_and_log() -> None:
     window.close()
 
 
-def test_verbose_processing_log_checkbox_defaults_off() -> None:
+def test_verbose_processing_log_checkbox_defaults_on() -> None:
     _app()
     window = MainWindow()
 
-    assert not window.verbose_processing_log_check.isChecked()
-    assert window._collect_settings().verbose_processing_log is False
+    assert window.verbose_processing_log_check.isChecked()
+    assert window._collect_settings().verbose_processing_log is True
     window.close()

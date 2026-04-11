@@ -58,6 +58,52 @@ def _crown_gdf(source: str, tree_id: int, x: float, y: float) -> gpd.GeoDataFram
     )
 
 
+def _minimal_tree_gdf(source: str, tree_id: int, x: float, y: float) -> gpd.GeoDataFrame:
+    return gpd.GeoDataFrame(
+        [
+            {
+                "algorithm": "variable_window",
+                "source": source,
+                "tree_id": tree_id,
+                "tree_h": 15.0 + tree_id,
+                "pt_count": 20 + tree_id,
+                "seed_h": 15.0 + tree_id,
+                "seed_x": x,
+                "seed_y": y,
+                "wave_scale": None,
+                "geometry": Point(x, y),
+            }
+        ],
+        geometry="geometry",
+        crs="EPSG:32629",
+    )
+
+
+def _height_stats_tree_gdf(source: str, tree_id: int, x: float, y: float) -> gpd.GeoDataFrame:
+    return gpd.GeoDataFrame(
+        [
+            {
+                "algorithm": "variable_window",
+                "source": source,
+                "tree_id": tree_id,
+                "tree_h": 15.0 + tree_id,
+                "h_mean": 14.0 + tree_id,
+                "h_p95": 15.5 + tree_id,
+                "h_std": 1.2,
+                "base_h": 8.0,
+                "pt_count": 20 + tree_id,
+                "seed_h": 15.0 + tree_id,
+                "seed_x": x,
+                "seed_y": y,
+                "wave_scale": None,
+                "geometry": Point(x, y),
+            }
+        ],
+        geometry="geometry",
+        crs="EPSG:32629",
+    )
+
+
 def _empty_crown_gdf() -> gpd.GeoDataFrame:
     return _crown_gdf("empty.las", 0, 0.0, 0.0).iloc[0:0].copy()
 
@@ -112,6 +158,77 @@ def test_export_algorithm_outputs_tree_points_only_uses_geopackage_without_crown
     trees_gdf, crowns_gdf, path = calls[0]
     assert path == output.trees_path
     assert len(trees_gdf) == 1
+    assert crowns_gdf.empty
+
+
+def test_export_algorithm_outputs_fast_point_only_writes_minimal_shapefile_schema() -> None:
+    tmp_path = _make_test_dir("export_fast_points_only_shp")
+    output = export_algorithm_outputs(
+        source_path=Path("tile_a.las"),
+        algorithm_name="variable_window",
+        output_dir=tmp_path,
+        output_format="shapefile",
+        trees_gdf=_minimal_tree_gdf("tile_a.las", 1, 10.0, 10.0),
+        crowns_gdf=_empty_crown_gdf(),
+    )
+
+    assert output.trees_path.exists()
+    assert output.crowns_path is None
+    trees = gpd.read_file(output.trees_path)
+    assert "crown_area" not in trees.columns
+    assert "h_p95" not in trees.columns
+    assert {"algorithm", "source", "tree_id", "tree_h", "pt_count", "geometry"}.issubset(trees.columns)
+
+
+def test_export_algorithm_outputs_fast_height_stats_point_only_writes_expected_schema() -> None:
+    tmp_path = _make_test_dir("export_fast_height_stats_points_only_shp")
+    output = export_algorithm_outputs(
+        source_path=Path("tile_a.las"),
+        algorithm_name="variable_window",
+        output_dir=tmp_path,
+        output_format="shapefile",
+        trees_gdf=_height_stats_tree_gdf("tile_a.las", 1, 10.0, 10.0),
+        crowns_gdf=_empty_crown_gdf(),
+    )
+
+    assert output.trees_path.exists()
+    assert output.crowns_path is None
+    trees = gpd.read_file(output.trees_path)
+    assert "crown_area" not in trees.columns
+    assert "crown_dpth" not in trees.columns
+    assert {"h_mean", "h_p95", "h_std", "base_h"}.issubset(trees.columns)
+
+
+def test_export_algorithm_outputs_fast_point_only_uses_geopackage_minimal_schema(monkeypatch) -> None:
+    tmp_path = _make_test_dir("export_fast_points_only_gpkg")
+    calls: list[tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, Path]] = []
+
+    def _fake_write_geopackage_layers(
+        trees_gdf: gpd.GeoDataFrame,
+        crowns_gdf: gpd.GeoDataFrame,
+        path: Path,
+    ) -> None:
+        calls.append((trees_gdf.copy(), crowns_gdf.copy(), path))
+        path.write_text("", encoding="utf-8")
+
+    monkeypatch.setattr(export_module, "_write_geopackage_layers", _fake_write_geopackage_layers)
+
+    output = export_algorithm_outputs(
+        source_path=Path("tile_a.las"),
+        algorithm_name="variable_window",
+        output_dir=tmp_path,
+        output_format="gpkg",
+        trees_gdf=_minimal_tree_gdf("tile_a.las", 1, 10.0, 10.0),
+        crowns_gdf=_empty_crown_gdf(),
+    )
+
+    assert output.trees_path.exists()
+    assert output.crowns_path is None
+    assert len(calls) == 1
+    trees_gdf, crowns_gdf, path = calls[0]
+    assert path == output.trees_path
+    assert "crown_area" not in trees_gdf.columns
+    assert "h_p95" not in trees_gdf.columns
     assert crowns_gdf.empty
 
 

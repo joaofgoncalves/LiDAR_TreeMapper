@@ -352,6 +352,131 @@ def test_single_file_worker_emits_live_verbose_stage_logs(monkeypatch) -> None:
     assert statuses[-1] == "Preprocess: Generating DSM raster"
 
 
+def test_worker_passes_fast_point_only_setting_to_processing_job(monkeypatch) -> None:
+    _app()
+    tmp_path = _make_test_dir("worker_fast_points_only")
+    input_path = tmp_path / "tile_fast.las"
+    output_dir = tmp_path / "outputs"
+    input_path.write_text("", encoding="utf-8")
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    settings = ProcessingSettings(
+        output_format="shapefile",
+        use_parallel=False,
+        export_tree_points_only=True,
+        fast_point_only_attributes=True,
+    )
+
+    finished_payloads: list[list[dict]] = []
+    worker = ProcessingWorker(
+        mode="single",
+        input_path=str(input_path),
+        output_dir=str(output_dir),
+        settings=settings,
+    )
+    worker.finished.connect(lambda results: finished_payloads.append(results))
+
+    def _fake_run_processing_job(
+        input_path: str,
+        output_path: str,
+        settings_dict: dict,
+        parallelize_algorithms: bool = False,
+        continue_on_algorithm_errors: bool = False,
+        cancel_flag_path: str | None = None,
+        stage_callback: object | None = None,
+    ) -> dict:
+        assert settings_dict["export_tree_points_only"] is True
+        assert settings_dict["fast_point_only_attributes"] is True
+        return {
+            "input_path": input_path,
+            "raster_outputs": {},
+            "skipped_rasters": {},
+            "warnings": [],
+            "errors": [],
+            "stage_events": [],
+            "outputs": [
+                {
+                    "name": "variable_window",
+                    "trees_path": str(Path(output_path) / "tile_fast__variable_window__trees.shp"),
+                    "crowns_path": None,
+                    "tree_count": 4,
+                    "execution_seconds": 0.42,
+                    "skipped": False,
+                }
+            ],
+            "cancelled": False,
+        }
+
+    monkeypatch.setattr("treemapper.gui.workers.run_processing_job", _fake_run_processing_job)
+
+    worker.run()
+
+    assert len(finished_payloads) == 1
+
+
+def test_worker_passes_fast_point_only_height_stats_setting_to_processing_job(monkeypatch) -> None:
+    _app()
+    tmp_path = _make_test_dir("worker_fast_points_only_height_stats")
+    input_path = tmp_path / "tile_fast_height_stats.las"
+    output_dir = tmp_path / "outputs"
+    input_path.write_text("", encoding="utf-8")
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    settings = ProcessingSettings(
+        output_format="shapefile",
+        use_parallel=False,
+        export_tree_points_only=True,
+        fast_point_only_height_stats=True,
+    )
+
+    finished_payloads: list[list[dict]] = []
+    worker = ProcessingWorker(
+        mode="single",
+        input_path=str(input_path),
+        output_dir=str(output_dir),
+        settings=settings,
+    )
+    worker.finished.connect(lambda results: finished_payloads.append(results))
+
+    def _fake_run_processing_job(
+        input_path: str,
+        output_path: str,
+        settings_dict: dict,
+        parallelize_algorithms: bool = False,
+        continue_on_algorithm_errors: bool = False,
+        cancel_flag_path: str | None = None,
+        stage_callback: object | None = None,
+    ) -> dict:
+        assert settings_dict["export_tree_points_only"] is True
+        assert settings_dict["fast_point_only_attributes"] is False
+        assert settings_dict["fast_point_only_height_stats"] is True
+        return {
+            "input_path": input_path,
+            "raster_outputs": {},
+            "skipped_rasters": {},
+            "warnings": [],
+            "errors": [],
+            "stage_events": [],
+            "outputs": [
+                {
+                    "name": "variable_window",
+                    "trees_path": str(Path(output_path) / "tile_fast_height_stats__variable_window__trees.shp"),
+                    "crowns_path": None,
+                    "tree_count": 4,
+                    "execution_seconds": 0.42,
+                    "skipped": False,
+                }
+            ],
+            "cancelled": False,
+        }
+
+    monkeypatch.setattr("treemapper.gui.workers.run_processing_job", _fake_run_processing_job)
+
+    worker.run()
+
+    assert len(finished_payloads) == 1
+
+
 def test_single_file_parallel_verbose_logs_include_algorithm_labels(monkeypatch) -> None:
     _app()
     tmp_path = _make_test_dir("worker_single_parallel_verbose")

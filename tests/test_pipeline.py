@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import uuid
 
 import laspy
@@ -11,7 +12,7 @@ import rasterio
 import treemapper.pipeline as pipeline_module
 import geopandas as gpd
 
-from treemapper.models import EnhancedWatershedConfig, HDBSCANConfig, ProcessingSettings
+from treemapper.models import EnhancedWatershedConfig, HDBSCANConfig, ProcessingSettings, SeedSet, SegmentationResult
 from treemapper.pipeline import process_file
 from treemapper.preprocessing import prepare_tile
 
@@ -218,7 +219,107 @@ def test_pipeline_tree_points_only_skips_crown_exports_and_invalidates_skip_cach
     assert second.outputs[0].trees_path != first.outputs[0].trees_path
     manifest = json.loads((output_dir / "synthetic_points_only__summary.json").read_text(encoding="utf-8"))
     assert manifest["settings"]["export_tree_points_only"] is True
+    assert manifest["settings"]["fast_point_only_attributes"] is False
+    assert manifest["settings"]["fast_point_only_height_stats"] is False
     assert manifest["outputs"][0]["crowns_path"] is None
+
+    height_stats_settings = ProcessingSettings.from_dict(points_only_settings.to_dict())
+    height_stats_settings.fast_point_only_height_stats = True
+
+    third = process_file(lidar_path, output_dir, height_stats_settings)
+
+    assert len(third.outputs) == 1
+    assert third.outputs[0].skipped is False
+    assert third.outputs[0].crowns_path is None
+    assert third.outputs[0].trees_path != second.outputs[0].trees_path
+    height_stats_trees = gpd.read_file(third.outputs[0].trees_path)
+    assert "crown_area" not in height_stats_trees.columns
+    assert "crown_dpth" not in height_stats_trees.columns
+    assert "h_p95" in height_stats_trees.columns
+    assert "h_mean" in height_stats_trees.columns
+    assert third.outputs[0].metadata["postprocess"]["point_attribute_mode"] == "height_stats"
+    assert third.outputs[0].metadata["postprocess"]["point_assignment_source"] == "nearest_seed"
+    assert third.outputs[0].metadata["crown_segmentation_built"] is False
+    height_stats_manifest = json.loads((output_dir / "synthetic_points_only__summary.json").read_text(encoding="utf-8"))
+    assert height_stats_manifest["settings"]["fast_point_only_height_stats"] is True
+    assert height_stats_manifest["outputs"][0]["metadata"]["postprocess"]["point_attribute_mode"] == "height_stats"
+
+    fast_settings = ProcessingSettings.from_dict(points_only_settings.to_dict())
+    fast_settings.fast_point_only_attributes = True
+
+    fourth = process_file(lidar_path, output_dir, fast_settings)
+
+    assert len(fourth.outputs) == 1
+    assert fourth.outputs[0].skipped is False
+    assert fourth.outputs[0].crowns_path is None
+    assert fourth.outputs[0].trees_path != third.outputs[0].trees_path
+    fast_trees = gpd.read_file(fourth.outputs[0].trees_path)
+    assert "crown_area" not in fast_trees.columns
+    assert "h_p95" not in fast_trees.columns
+    assert {"algorithm", "source", "tree_id", "tree_h", "pt_count", "geometry"}.issubset(fast_trees.columns)
+    timing = fourth.outputs[0].metadata["timing_seconds"]
+    for key in (
+        "detection",
+        "postprocess_total",
+        "spatial_outputs",
+        "point_metric_assignment",
+        "crown_polygon_metrics",
+        "geodataframe_build",
+        "export",
+        "total",
+    ):
+        assert key in timing
+        assert timing[key] >= 0.0
+    assert fourth.outputs[0].metadata["postprocess"]["point_attribute_mode"] == "minimal"
+    assert fourth.outputs[0].metadata["crown_segmentation_built"] is False
+    fast_manifest = json.loads((output_dir / "synthetic_points_only__summary.json").read_text(encoding="utf-8"))
+    assert fast_manifest["settings"]["fast_point_only_attributes"] is True
+    assert fast_manifest["settings"]["fast_point_only_height_stats"] is False
+    assert fast_manifest["outputs"][0]["metadata"]["postprocess"]["point_attribute_mode"] == "minimal"
+
+
+def test_fast_minimal_mode_requests_seed_only_algorithm_output(monkeypatch) -> None:
+    calls: list[bool] = []
+    seeds = SeedSet(
+        label_ids=np.array([], dtype=int),
+        rows=np.array([], dtype=int),
+        cols=np.array([], dtype=int),
+        xs=np.array([], dtype=float),
+        ys=np.array([], dtype=float),
+        heights=np.array([], dtype=float),
+    )
+
+    def _fake_run(chm, min_tree_height, config, build_polygons: bool = True):
+        calls.append(build_polygons)
+        return SegmentationResult(name="variable_window", seeds=seeds)
+
+    monkeypatch.setattr("treemapper.pipeline.variable_window.run", _fake_run)
+    settings = ProcessingSettings(
+        export_tree_points_only=True,
+        fast_point_only_attributes=True,
+    )
+
+    result = pipeline_module._compute_algorithm_result(
+        SimpleNamespace(chm=object()),
+        settings,
+        "variable_window",
+    )
+
+    assert result.name == "variable_window"
+    assert calls == [False]
+
+    height_stats_settings = ProcessingSettings(
+        export_tree_points_only=True,
+        fast_point_only_height_stats=True,
+    )
+    result = pipeline_module._compute_algorithm_result(
+        SimpleNamespace(chm=object()),
+        height_stats_settings,
+        "variable_window",
+    )
+
+    assert result.name == "variable_window"
+    assert calls == [False, False]
 
 
 def test_single_file_algorithm_parallelism_matches_sequential_results() -> None:

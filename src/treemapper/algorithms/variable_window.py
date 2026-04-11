@@ -6,7 +6,12 @@ from ..models import RasterGrid, SegmentationResult, VariableWindowConfig
 from .common import detect_variable_window_seeds, radial_crown_polygon
 
 
-def run(chm: RasterGrid, min_tree_height: float, config: VariableWindowConfig) -> SegmentationResult:
+def run(
+    chm: RasterGrid,
+    min_tree_height: float,
+    config: VariableWindowConfig,
+    build_polygons: bool = True,
+) -> SegmentationResult:
     seeds = detect_variable_window_seeds(
         chm=chm,
         min_tree_height=min_tree_height,
@@ -15,6 +20,12 @@ def run(chm: RasterGrid, min_tree_height: float, config: VariableWindowConfig) -
         max_window_size=config.max_window_size,
         min_separation=config.min_separation,
     )
+    if not build_polygons:
+        return SegmentationResult(
+            name="variable_window",
+            seeds=seeds,
+            metadata={"crown_segmentation_built": False},
+        )
     polygons: dict[int, Polygon] = {}
     for label_id, row, col, height in zip(
         seeds.label_ids,

@@ -131,8 +131,22 @@ def _wavelet_seeds(chm: RasterGrid, min_tree_height: float, config: WaveletConfi
     )
 
 
-def run(chm: RasterGrid, min_tree_height: float, config: WaveletConfig) -> SegmentationResult:
+def run(
+    chm: RasterGrid,
+    min_tree_height: float,
+    config: WaveletConfig,
+    build_crowns: bool = True,
+) -> SegmentationResult:
     seeds = _wavelet_seeds(chm, min_tree_height, config)
+    if not build_crowns:
+        return SegmentationResult(
+            name="wavelet",
+            seeds=seeds,
+            metadata={
+                "scales": seeds.scales,
+                "crown_segmentation_built": False,
+            },
+        )
     if config.crown_method == "watershed":
         labels = watershed_labels(
             chm=chm,

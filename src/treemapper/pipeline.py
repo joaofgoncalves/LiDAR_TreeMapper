@@ -40,6 +40,8 @@ ALGORITHM_COMMON_KEYS = (
     "pdal_executable_path",
     "output_format",
     "export_tree_points_only",
+    "fast_point_only_attributes",
+    "fast_point_only_height_stats",
 )
 
 RASTER_SETTING_KEYS = {
@@ -88,6 +90,10 @@ def _json_safe(value: Any) -> Any:
     if isinstance(value, (np.floating, np.integer, np.bool_)):
         return value.item()
     return value
+
+
+def _elapsed_seconds(started_at: float) -> float:
+    return round(time.perf_counter() - started_at, 6)
 
 
 def _cancel_requested(cancel_flag_path: str | None) -> bool:
@@ -154,18 +160,46 @@ def _error_record(
 
 
 def _compute_algorithm_result(prepared: Any, settings: ProcessingSettings, algorithm_name: str) -> Any:
+    fast_point_only = settings.export_tree_points_only and (
+        settings.fast_point_only_attributes or settings.fast_point_only_height_stats
+    )
     if algorithm_name == "variable_window":
-        return variable_window.run(prepared.chm, settings.min_tree_height, settings.variable_window)
+        return variable_window.run(
+            prepared.chm,
+            settings.min_tree_height,
+            settings.variable_window,
+            build_polygons=not fast_point_only,
+        )
     if algorithm_name == "watershed":
-        return watershed.run(prepared.chm, settings.min_tree_height, settings.watershed)
+        return watershed.run(
+            prepared.chm,
+            settings.min_tree_height,
+            settings.watershed,
+            build_labels=not fast_point_only,
+        )
     if algorithm_name == "enhanced_watershed":
         return enhanced_watershed.run(prepared, settings.min_tree_height, settings.enhanced_watershed)
     if algorithm_name == "dalponte":
-        return dalponte.run(prepared.chm, settings.min_tree_height, settings.dalponte)
+        return dalponte.run(
+            prepared.chm,
+            settings.min_tree_height,
+            settings.dalponte,
+            build_labels=not fast_point_only,
+        )
     if algorithm_name == "silva":
-        return silva.run(prepared.chm, settings.min_tree_height, settings.silva)
+        return silva.run(
+            prepared.chm,
+            settings.min_tree_height,
+            settings.silva,
+            build_labels=not fast_point_only,
+        )
     if algorithm_name == "wavelet":
-        return wavelet.run(prepared.chm, settings.min_tree_height, settings.wavelet)
+        return wavelet.run(
+            prepared.chm,
+            settings.min_tree_height,
+            settings.wavelet,
+            build_crowns=not fast_point_only,
+        )
     if algorithm_name == "hdbscan_3d":
         return hdbscan_3d.run(prepared, settings.min_tree_height, settings.hdbscan_3d)
     raise KeyError(f"Unsupported algorithm: {algorithm_name}")
@@ -186,19 +220,57 @@ def _run_algorithm_workflow(
     if stage_callback is not None:
         stage_callback("algorithm", f"Starting {label} detection", algorithm_name)
     start = time.perf_counter()
+    timings: dict[str, float] = {}
+    detection_started_at = time.perf_counter()
     result = _compute_algorithm_result(prepared, settings, algorithm_name)
+    timings["detection"] = _elapsed_seconds(detection_started_at)
     if stage_callback is not None:
-        stage_callback("algorithm", f"{label} detection finished", algorithm_name)
+        stage_callback("algorithm", f"{label} detection finished in {timings['detection']:.2f}s", algorithm_name)
     if _cancel_requested(cancel_flag_path):
         raise ProcessingCancelled()
     if stage_callback is not None:
-        stage_callback("algorithm", "Building tree points and crown polygons", algorithm_name)
+        if settings.export_tree_points_only and settings.fast_point_only_attributes:
+            postprocess_scope = "Building fast minimal tree points"
+        elif settings.export_tree_points_only and settings.fast_point_only_height_stats:
+            postprocess_scope = "Building fast tree points with height statistics"
+        elif settings.export_tree_points_only:
+            postprocess_scope = "Building tree points with full attributes"
+        else:
+            postprocess_scope = "Building tree points and crown polygons"
+        stage_callback("algorithm", postprocess_scope, algorithm_name)
+    postprocess_started_at = time.perf_counter()
+    point_attribute_mode = "full"
+    if settings.export_tree_points_only and settings.fast_point_only_attributes:
+        point_attribute_mode = "minimal"
+    elif settings.export_tree_points_only and settings.fast_point_only_height_stats:
+        point_attribute_mode = "height_stats"
     trees, crowns, postprocess_metadata = build_geodataframes(
         prepared,
         result,
         settings.min_tree_height,
         include_crown_geometries=not settings.export_tree_points_only,
+        point_attribute_mode=point_attribute_mode,
     )
+    timings["postprocess_total"] = _elapsed_seconds(postprocess_started_at)
+    postprocess_timings = dict(postprocess_metadata.pop("timing_seconds", {}) or {})
+    for key in (
+        "spatial_outputs",
+        "point_metric_assignment",
+        "crown_polygon_metrics",
+        "geodataframe_build",
+    ):
+        timings[key] = round(float(postprocess_timings.get(key, 0.0)), 6)
+    if stage_callback is not None:
+        stage_callback(
+            "algorithm",
+            (
+                f"Postprocessing finished in {timings['postprocess_total']:.2f}s "
+                f"(spatial={timings['spatial_outputs']:.2f}s, "
+                f"point metrics={timings['point_metric_assignment']:.2f}s, "
+                f"crown metrics={timings['crown_polygon_metrics']:.2f}s)"
+            ),
+            algorithm_name,
+        )
     if _cancel_requested(cancel_flag_path):
         raise ProcessingCancelled()
     with _EXPORT_LOCK:
@@ -206,9 +278,14 @@ def _run_algorithm_workflow(
             raise ProcessingCancelled()
         if stage_callback is not None:
             export_scope = settings.output_format
-            if settings.export_tree_points_only:
+            if settings.export_tree_points_only and settings.fast_point_only_attributes:
+                export_scope = f"{export_scope}, fast tree points only"
+            elif settings.export_tree_points_only and settings.fast_point_only_height_stats:
+                export_scope = f"{export_scope}, fast tree points with height stats"
+            elif settings.export_tree_points_only:
                 export_scope = f"{export_scope}, tree points only"
             stage_callback("export", f"Writing {label} outputs ({export_scope})", algorithm_name)
+        export_started_at = time.perf_counter()
         output = export_algorithm_outputs(
             source_path=input_path,
             algorithm_name=result.name,
@@ -217,10 +294,15 @@ def _run_algorithm_workflow(
             trees_gdf=trees,
             crowns_gdf=crowns,
         )
-    output.execution_seconds = round(time.perf_counter() - start, 6)
+    timings["export"] = _elapsed_seconds(export_started_at)
+    timings["total"] = _elapsed_seconds(start)
+    output.execution_seconds = timings["total"]
     output.metadata = _json_safe(dict(result.metadata))
+    output.metadata["timing_seconds"] = _json_safe(timings)
     if postprocess_metadata:
         output.metadata["postprocess"] = _json_safe(postprocess_metadata)
+    if stage_callback is not None:
+        stage_callback("export", f"Wrote {label} outputs in {timings['export']:.2f}s", algorithm_name)
     if stage_callback is not None:
         stage_callback(
             "algorithm",

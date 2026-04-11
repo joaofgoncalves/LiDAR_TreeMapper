@@ -115,6 +115,8 @@ class ProcessingSettings:
     pdal_executable_path: str = ""
     output_format: OutputFormat = "gpkg"
     export_tree_points_only: bool = False
+    fast_point_only_attributes: bool = False
+    fast_point_only_height_stats: bool = False
     save_dem: bool = False
     save_dsm: bool = False
     save_chm: bool = False
@@ -122,7 +124,7 @@ class ProcessingSettings:
     combine_batch_outputs: bool = False
     continue_folder_on_error: bool = False
     skip_completed_outputs: bool = False
-    verbose_processing_log: bool = False
+    verbose_processing_log: bool = True
     use_parallel: bool = True
     parallel_workers: int = 4
     recursive_search: bool = False
@@ -155,6 +157,11 @@ class ProcessingSettings:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ProcessingSettings":
         nested = dict(data)
+        if not bool(nested.get("export_tree_points_only", False)):
+            nested["fast_point_only_attributes"] = False
+            nested["fast_point_only_height_stats"] = False
+        elif bool(nested.get("fast_point_only_attributes", False)):
+            nested["fast_point_only_height_stats"] = False
         nested["variable_window"] = VariableWindowConfig(**nested.get("variable_window", {}))
         nested["watershed"] = WatershedConfig(**nested.get("watershed", {}))
         nested["dalponte"] = DalponteConfig(**nested.get("dalponte", {}))

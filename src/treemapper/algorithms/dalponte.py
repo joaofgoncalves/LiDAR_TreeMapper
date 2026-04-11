@@ -6,7 +6,12 @@ from ..models import DalponteConfig, RasterGrid, SegmentationResult
 from .common import detect_variable_window_seeds
 
 
-def run(chm: RasterGrid, min_tree_height: float, config: DalponteConfig) -> SegmentationResult:
+def run(
+    chm: RasterGrid,
+    min_tree_height: float,
+    config: DalponteConfig,
+    build_labels: bool = True,
+) -> SegmentationResult:
     seeds = detect_variable_window_seeds(
         chm=chm,
         min_tree_height=min_tree_height,
@@ -15,6 +20,12 @@ def run(chm: RasterGrid, min_tree_height: float, config: DalponteConfig) -> Segm
         max_window_size=config.max_window_size,
         min_separation=config.min_separation,
     )
+    if not build_labels:
+        return SegmentationResult(
+            name="dalponte",
+            seeds=seeds,
+            metadata={"crown_segmentation_built": False},
+        )
     labels = np.zeros_like(chm.data, dtype=np.int32)
     if seeds.label_ids.size == 0:
         return SegmentationResult(name="dalponte", seeds=seeds, labels=labels)

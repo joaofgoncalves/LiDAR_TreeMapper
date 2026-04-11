@@ -78,9 +78,11 @@ class MainWindow(QMainWindow):
         self.resize(1420, 860)
         self.setStyleSheet(app_stylesheet())
         self._build_ui()
+        self._apply_settings(self._default_gui_settings())
         self._connect_signals()
         self._update_mode_ui()
         self._update_parallel_ui()
+        self._update_point_export_ui()
 
     def _build_ui(self) -> None:
         root = QWidget()
@@ -171,7 +173,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root)
 
     def _build_input_card(self) -> CardFrame:
-        card = CardFrame("Input And Output")
+        card = CardFrame("Input/Output options")
         layout = card.body_layout
         layout.addWidget(self._hint_label("Choose a single LAS/LAZ tile or a folder batch, then set the output workspace."))
         form = QFormLayout()
@@ -249,6 +251,16 @@ class MainWindow(QMainWindow):
             "Export tree points only (skip crown polygon layers)"
         )
         self.export_tree_points_only_check.setChecked(False)
+        self.fast_point_only_attributes_check = QCheckBox(
+            "Fast point-only output (ID + height only; skip crown metrics)"
+        )
+        self.fast_point_only_attributes_check.setChecked(False)
+        self.fast_point_only_attributes_check.setEnabled(False)
+        self.fast_point_only_height_stats_check = QCheckBox(
+            "Fast point-only with height stats (skip crown metrics)"
+        )
+        self.fast_point_only_height_stats_check.setChecked(False)
+        self.fast_point_only_height_stats_check.setEnabled(False)
         self.min_tree_height_spin = self._double_spin(1.0, 80.0, 3.0, 0.1)
         self.chm_resolution_spin = self._double_spin(0.1, 5.0, 0.5, 0.1)
         self.ground_resolution_spin = self._double_spin(0.25, 10.0, 2.0, 0.25)
@@ -286,6 +298,8 @@ class MainWindow(QMainWindow):
 
         form.addRow("Output format", self.output_format_combo)
         form.addRow("", self.export_tree_points_only_check)
+        form.addRow("", self.fast_point_only_attributes_check)
+        form.addRow("", self.fast_point_only_height_stats_check)
         form.addRow("Minimum tree height (m)", self.min_tree_height_spin)
         form.addRow("CHM resolution (m)", self.chm_resolution_spin)
         form.addRow("Ground surface resolution (m)", self.ground_resolution_spin)
@@ -307,7 +321,7 @@ class MainWindow(QMainWindow):
         form.addRow("", self.recursive_check)
         card.body_layout.addWidget(
             self._hint_label(
-                "DEM, DSM, and CHM are shared preprocessing products and are written once per input tile as GeoTIFF when enabled. Tree-points-only export keeps the existing height and crown-derived attributes on the tree layer but skips writing crown polygon geometry, which reduces vector export time. Classification cleanup can optionally prioritize vegetation classes and use PDAL to improve ground labeling when available. If you have multiple PDAL installs, set an explicit pdal.exe path and test it here."
+                "DEM, DSM, and CHM are shared preprocessing products and are written once per input tile as GeoTIFF when enabled. Tree-points-only export keeps the existing height and crown-derived attributes on the tree layer but skips writing crown polygon geometry, which reduces vector export time. The two fast point-only modes are available only with tree-points-only export; one writes a minimal point schema, and the intermediate height-stats mode keeps point height statistics while skipping crown metrics. Classification cleanup can optionally prioritize vegetation classes and use PDAL to improve ground labeling when available. If you have multiple PDAL installs, set an explicit pdal.exe path and test it here."
             )
         )
         card.body_layout.addLayout(form)
@@ -324,7 +338,7 @@ class MainWindow(QMainWindow):
         form.setHorizontalSpacing(16)
         form.setVerticalSpacing(12)
         self.verbose_processing_log_check = QCheckBox("Verbose processing log (stage-by-stage messages)")
-        self.verbose_processing_log_check.setChecked(False)
+        self.verbose_processing_log_check.setChecked(True)
         self.parallel_check = QCheckBox("Enable parallel processing for folder mode")
         self.parallel_check.setChecked(True)
         self.combine_batch_outputs_check = QCheckBox(
@@ -524,6 +538,9 @@ class MainWindow(QMainWindow):
         self.mode_combo.currentIndexChanged.connect(self._update_mode_ui)
         self.parallel_check.toggled.connect(self._update_parallel_ui)
         self.single_file_parallel_check.toggled.connect(self._update_parallel_ui)
+        self.export_tree_points_only_check.toggled.connect(self._update_point_export_ui)
+        self.fast_point_only_attributes_check.toggled.connect(self._handle_fast_minimal_toggled)
+        self.fast_point_only_height_stats_check.toggled.connect(self._handle_fast_height_stats_toggled)
         self.input_button.clicked.connect(self._browse_input)
         self.output_button.clicked.connect(self._browse_output)
         self.pdal_browse_button.clicked.connect(self._browse_pdal_executable)
@@ -554,6 +571,26 @@ class MainWindow(QMainWindow):
         self.continue_folder_on_error_check.setEnabled(not is_single)
         enabled = self.parallel_check.isChecked() or (is_single and self.single_file_parallel_check.isChecked())
         self.parallel_workers_spin.setEnabled(enabled)
+
+    def _update_point_export_ui(self) -> None:
+        point_only = self.export_tree_points_only_check.isChecked()
+        self.fast_point_only_attributes_check.setEnabled(point_only)
+        self.fast_point_only_height_stats_check.setEnabled(point_only)
+        if not point_only:
+            self.fast_point_only_attributes_check.setChecked(False)
+            self.fast_point_only_height_stats_check.setChecked(False)
+        elif self.fast_point_only_attributes_check.isChecked() and self.fast_point_only_height_stats_check.isChecked():
+            self.fast_point_only_height_stats_check.setChecked(False)
+
+    def _handle_fast_minimal_toggled(self, checked: bool) -> None:
+        if checked:
+            self.fast_point_only_height_stats_check.setChecked(False)
+        self._update_point_export_ui()
+
+    def _handle_fast_height_stats_toggled(self, checked: bool) -> None:
+        if checked:
+            self.fast_point_only_attributes_check.setChecked(False)
+        self._update_point_export_ui()
 
     def _browse_input(self) -> None:
         is_single = self.mode_combo.currentIndex() == 0
@@ -657,6 +694,21 @@ class MainWindow(QMainWindow):
         if index >= 0:
             combo.setCurrentIndex(index)
 
+    @staticmethod
+    def _default_gui_settings() -> ProcessingSettings:
+        settings = ProcessingSettings()
+        for algorithm_name in (
+            "variable_window",
+            "watershed",
+            "enhanced_watershed",
+            "dalponte",
+            "silva",
+            "wavelet",
+            "hdbscan_3d",
+        ):
+            getattr(settings, algorithm_name).enabled = False
+        return settings
+
     def _apply_settings(self, settings: ProcessingSettings) -> None:
         self._set_combo_text(
             self.output_format_combo,
@@ -670,6 +722,14 @@ class MainWindow(QMainWindow):
         self.use_pdal_refinement_check.setChecked(settings.use_pdal_refinement)
         self.pdal_executable_edit.setText(settings.pdal_executable_path)
         self.export_tree_points_only_check.setChecked(settings.export_tree_points_only)
+        self.fast_point_only_attributes_check.setChecked(
+            settings.export_tree_points_only and settings.fast_point_only_attributes
+        )
+        self.fast_point_only_height_stats_check.setChecked(
+            settings.export_tree_points_only
+            and settings.fast_point_only_height_stats
+            and not settings.fast_point_only_attributes
+        )
         self.save_dem_check.setChecked(settings.save_dem)
         self.save_dsm_check.setChecked(settings.save_dsm)
         self.save_chm_check.setChecked(settings.save_chm)
@@ -763,6 +823,7 @@ class MainWindow(QMainWindow):
 
         self._refresh_pdal_status_label()
         self._update_parallel_ui()
+        self._update_point_export_ui()
 
     def _apply_run_config_payload(self, payload: dict[str, object]) -> None:
         if not isinstance(payload, dict):
@@ -944,7 +1005,7 @@ class MainWindow(QMainWindow):
         self.mode_combo.setCurrentIndex(0)
         self.input_edit.clear()
         self.output_edit.clear()
-        self._apply_settings(ProcessingSettings())
+        self._apply_settings(self._default_gui_settings())
         for section in self.algorithm_sections.values():
             section.set_expanded(False)
         self._update_mode_ui()
@@ -1023,6 +1084,7 @@ class MainWindow(QMainWindow):
         silva = self.algorithm_controls["silva"]
         wavelet = self.algorithm_controls["wavelet"]
         hdbscan = self.algorithm_controls["hdbscan_3d"]
+        export_tree_points_only = self.export_tree_points_only_check.isChecked()
 
         return ProcessingSettings(
             chm_resolution=self.chm_resolution_spin.value(),
@@ -1034,7 +1096,15 @@ class MainWindow(QMainWindow):
             use_pdal_refinement=self.use_pdal_refinement_check.isChecked(),
             pdal_executable_path=self.pdal_executable_edit.text().strip(),
             output_format=output_format,
-            export_tree_points_only=self.export_tree_points_only_check.isChecked(),
+            export_tree_points_only=export_tree_points_only,
+            fast_point_only_attributes=(
+                export_tree_points_only and self.fast_point_only_attributes_check.isChecked()
+            ),
+            fast_point_only_height_stats=(
+                export_tree_points_only
+                and self.fast_point_only_height_stats_check.isChecked()
+                and not self.fast_point_only_attributes_check.isChecked()
+            ),
             save_dem=self.save_dem_check.isChecked(),
             save_dsm=self.save_dsm_check.isChecked(),
             save_chm=self.save_chm_check.isChecked(),
