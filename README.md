@@ -75,6 +75,23 @@ The steps below create a `.venv` that is suitable to run the GUI and, if desired
    treemapper
    ```
 
+### Installation from conda 
+
+```powershell
+conda create -n treemapper python=3.11 -c conda-forge -y
+conda activate treemapper
+
+cd C:\Users\JG\desktop\lidar_treemapper
+
+conda install gdal fiona geopandas rasterio pyproj shapely -c conda-forge -y
+
+python -m pip install -U pip
+python -m pip install -e ".[dev]"
+
+python -m treemapper.app
+```
+
+
 ### Main Runtime Components Installed Into the `.venv`
 
 The environment created above installs the packages the app actually uses:

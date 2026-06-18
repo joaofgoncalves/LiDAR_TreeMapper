@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [
-  { name = "JFG", "OpenAI Codex" }
+    { name = "JFG" }
 ]
 dependencies = [
   "fiona>=1.10.1",
